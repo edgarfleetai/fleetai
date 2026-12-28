@@ -132,11 +132,13 @@ def _car_period(d, car, a, b, garage_rub):
     inc = _in(d.income, code, a, b)
     exp = _in(d.expense, code, a, b)
     income = sum(r.amount or 0 for r in inc)
+    from fleetai.income_allocation import allocation
+    personal = sum(r.amount or 0 for r in inc if allocation(d.ops[r.operation_id].raw_message if r.operation_id in d.ops else "")[0] == "owner")
     shared = sum(r.amount or 0 for r in exp if r._kind == "shared")
     inv_only = sum(r.amount or 0 for r in exp if r._kind == "investor_only")
     park_only = sum(r.amount or 0 for r in exp if r._kind == "park_only")
     pct = int(car.investor_percent or 0) if car.owner_type == "investor" else 0
-    profit = income - shared
+    profit = income - personal - shared
     share = round(profit * pct / 100)
     settle_ids = {r.operation_id for r in _in(d.settle, code, a, b) if r.operation_id}
     paid_in = sum(r.investor_paid or 0 for r in _in(d.settle, code, a, b)) + sum(
@@ -147,7 +149,7 @@ def _car_period(d, car, a, b, garage_rub):
     fixed = 0 if (booked or not active or car.owner_type != "investor") else GPS_PER_CAR_RUB + garage_rub
     earned = share - inv_only + paid_in - fixed
     return {"code": code, "percent": pct, "db_percent": int(car.investor_percent or 0),
-            "owner_type": car.owner_type or "own", "income": income, "shared_expenses": shared,
+            "owner_type": car.owner_type or "own", "income": income, "personal_income": personal, "shared_income": income-personal, "shared_expenses": shared,
             "investor_only_expenses": inv_only, "park_only_expenses": park_only, "profit_for_split": profit,
             "share": share, "investor_paid": paid_in, "gps": 0 if fixed == 0 else GPS_PER_CAR_RUB,
             "garage": 0 if fixed == 0 else garage_rub, "recurring_booked": booked, "earned": earned,
@@ -205,7 +207,7 @@ def investor_report(engine, investor_key, period_index=0, now=None):
         lines = _lines(d, codes, a, b)
         checks = _checks(d, cars, rows, codes, a, b, now, daily, balance_at_end, investor_key, lines)
 
-    total = {k: sum(r[k] for r in rows) for k in ("income", "shared_expenses", "investor_only_expenses",
+    total = {k: sum(r[k] for r in rows) for k in ("income", "personal_income", "shared_income", "shared_expenses", "investor_only_expenses",
                                                   "park_only_expenses", "profit_for_split", "share",
                                                   "investor_paid", "gps", "garage", "earned", "payouts", "due",
                                                   "expenses", "profit", "investor_part")}
@@ -234,8 +236,11 @@ def _daily(car):
 
 def _lines(d, codes, a, b):
     def inc(r):
+        from fleetai.income_allocation import allocation
+        op = d.ops.get(r.operation_id)
+        mode, reason = allocation(op.raw_message if op else "")
         return {"id": r.id, "op": r.operation_id, "date": r.date.isoformat(timespec="minutes"), "car": _code(r.car_code),
-                "amount": _k(r.amount), "kind": r.income_type or "", "text": d.raw(r.operation_id)}
+                "amount": _k(r.amount), "kind": r.income_type or "", "allocation": mode, "allocation_reason": reason, "text": d.what(r.operation_id)}
 
     def exp(r):
         return {"id": r.id, "op": r.operation_id, "date": r.date.isoformat(timespec="minutes"), "car": _code(r.car_code),
