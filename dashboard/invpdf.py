@@ -82,6 +82,11 @@ def build(report, notes, car_info):
     style.append(("LINEABOVE", (0, len(rows) - 1), (-1, len(rows) - 1), 1.2, colors.black))
     story.append(Table(rows, colWidths=[62 * mm, 28 * mm, 26 * mm, 28 * mm, 36 * mm], style=TableStyle(style)))
 
+    if T.get("personal_income"):
+        story += [Spacer(1, 6), P("Из полной выручки по соглашению исключено из распределения: " + rub(T.get("personal_income")), sub)]
+        for e in (report.get("lines") or {}).get("income", []):
+            if e.get("allocation") == "owner":
+                story.append(P(escape(str(e.get("car", "")) + " · " + rub(e.get("amount")) + " · " + str(e.get("allocation_reason", ""))), sub))
     pay = f"Доля инвестора {rub(T.get('investor_part'))}"
     if fixed:
         pay += f" − GPS и гараж {rub(fixed)}"
