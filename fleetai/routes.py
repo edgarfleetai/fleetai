@@ -2629,6 +2629,10 @@ def enforce_repair_total_from_raw(data):
     if data.get("type") not in ("repair", "service", "expense"):
         return data
 
+    if data.get("agreed_order"):
+        # Strict work orders already have validated line prices. Do not redistribute them.
+        return data
+
     raw = (data.get("raw") or "").lower().replace("ё", "е")
 
     if not raw:
