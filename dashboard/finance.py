@@ -65,7 +65,7 @@ def fleet_finance(engine, period="current", now=None):
                 "investor_name": car.investor_name or "", "investor_percent": int(car.investor_percent or 0),
                 "owner_type": car.owner_type or "own",
                 "period_start": start.date().isoformat(), "period_end": period_display_end(end).date().isoformat(),
-                "income": _k(calc["income"]), "expenses": _k(calc["expenses"]),
+                "income": _k(calc["income"]), "personal_income": _k(calc["personal_income"]), "shared_income": _k(calc["shared_income"]), "expenses": _k(calc["expenses"]),
                 "shared_expenses": _k(calc["shared_expenses"]),
                 "investor_only_expenses": _k(calc["investor_only_expenses"]),
                 "park_only_expenses": _k(calc["park_only_expenses"]),
@@ -112,10 +112,13 @@ def operation(engine, op_id):
 
 
 def _op_row(o):
+    from fleetai.income_allocation import allocation
+    mode, reason = allocation(o["raw_message"])
     code = str(o["car_code"] or "").strip()
     label, direction = OP_LABELS.get((o["type"] or "").strip(), (o["type"] or "—", "info"))
     d = o["date"]
     return {
+        "allocation": mode, "allocation_reason": reason,
         "id": o["id"], "date": d.isoformat() if isinstance(d, datetime) else str(d or ""),
         "car": ("665" if code in RETIRED_CODES else code), "car_raw": code,
         "type": o["type"] or "", "label": label, "dir": direction,

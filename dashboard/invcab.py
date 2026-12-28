@@ -88,7 +88,7 @@ def public_report(report, notes, car_info):
     T = report.get("total") or {}
     fixed = (T.get("gps") or 0) + (T.get("garage") or 0)
     lines = report.get("lines") or {}
-    keys = ("income", "expenses", "profit", "investor_part", "gps", "garage", "payouts")
+    keys = ("income", "personal_income", "shared_income", "expenses", "profit", "investor_part", "gps", "garage", "payouts")
     return {
         "name": report.get("name", ""), "start": report.get("start", ""), "end": report.get("end", ""),
         "closed": bool(report.get("closed")), "period_index": report.get("period_index", 0),
@@ -99,6 +99,7 @@ def public_report(report, notes, car_info):
         "total": {k: T.get(k, 0) for k in keys},
         "fixed": fixed,
         "to_pay": (T.get("investor_part") or 0) - fixed - (T.get("payouts") or 0),
+        "income_allocations": [{"date": e.get("date", "")[:10], "car": e.get("car", ""), "amount": e.get("amount", 0), "reason": e.get("allocation_reason", "")} for e in lines.get("income") or [] if e.get("allocation") == "owner"],
         "expenses": [{"date": e.get("date", "")[:10], "car": e.get("car", ""), "amount": e.get("amount", 0),
                       "what": e.get("what") or e.get("text") or e.get("category") or "",
                       "category": e.get("category", ""), "share": e.get("share", "shared"),

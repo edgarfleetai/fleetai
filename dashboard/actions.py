@@ -19,7 +19,7 @@ from .data import RETIRED_CODES
 
 ACTIONS = {
     "topup": ("api_driver_wallet_topup", "/api/driver-wallet/topup",
-              ("car_code", "amount", "payment_method", "comment")),
+              ("car_code", "amount", "payment_method", "comment", "allocation", "allocation_reason")),
     "fine": ("api_driver_wallet_fine", "/api/driver-wallet/fine",
              ("car_code", "amount", "reason", "comment")),
     "assign": ("api_driver_assignment_save", "/api/driver-assignment",
