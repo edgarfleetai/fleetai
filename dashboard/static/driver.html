@@ -79,7 +79,7 @@ const rub=k=>{const v=Math.round((k||0)/100);return (v<0?"−":"")+Math.abs(v).t
 const d2=s=>s?`${s.slice(8,10)}.${s.slice(5,7)}.${s.slice(0,4)}`:"";
 const days=n=>{const m=n%10,h=n%100;return n+" "+(m===1&&h!==11?"день":m>=2&&m<=4&&(h<12||h>14)?"дня":"дней");};
 const TYPES={topup:"Оплата",dispatcher_topup:"Оплата через диспетчера",daily_rent:"Аренда за день",rent_payment:"Зачтено в аренду",
-  fine:"Штраф",correction:"Корректировка",opening_balance:"Начальный баланс",driver_change_balance:"Перенос баланса",test_debt:"Проверка"};
+  fine:"Штраф",expense_credit:"Расход утверждён",correction:"Корректировка",opening_balance:"Начальный баланс",driver_change_balance:"Перенос баланса",test_debt:"Проверка"};
 const params=new URLSearchParams(location.search);
 const PREVIEW=params.get("code");
 let ME=null,AMT=0;
@@ -137,12 +137,14 @@ function render(){
       <button class="btn lime wide" id="pay">Оплатить картой или СБП</button><div id="payErr" style="margin-top:10px"></div>`
       :`<p class="muted" style="margin:0">Оплата прямо из кабинета скоро появится. Пока платите, как обычно.</p>`}</section>`;
   }
+  if(!m.preview)h+=`<section class="card"><h2>Отправить расход</h2><input class="inp" id="exAmt" inputmode="numeric" placeholder="Сумма, ₽"><input class="inp" id="exCom" placeholder="На что потратили" style="margin-top:8px"><input id="exPhoto" type="file" accept="image/*" style="margin:10px 0;max-width:100%"><button class="btn lime wide" id="exSend">Отправить на проверку</button><p id="exMsg" class="muted"></p><div id="exList"></div></section>`;
   h+=`<section class="card"><h2>История</h2>${historyHtml(m.transactions)}</section>`;
   if(!m.preview)h+=`<div class="foot"><button class="btn" id="out">Выйти</button></div>`;
   show(h);
   document.querySelectorAll("[data-amt]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-amt]").forEach(x=>x.classList.remove("on"));b.classList.add("on");$("#amt").value=Math.round(b.dataset.amt/100);});
   if($("#amt"))$("#amt").oninput=()=>document.querySelectorAll("[data-amt]").forEach(x=>x.classList.remove("on"));
   if($("#pay"))$("#pay").onclick=payNow;
+  if($("#exSend")){$("#exSend").onclick=sendExpense;loadExpenses();}
   if($("#out"))$("#out").onclick=async()=>{await fetch("/api/d/logout",{method:"POST",credentials:"same-origin",headers:{"X-CSRF":ME.csrf}}).catch(()=>{});
     show(`<div class="card center"><h2>Вы вышли</h2><p class="muted">Чтобы войти снова, попросите у диспетчера новую ссылку.</p></div>`);};
 }
@@ -153,6 +155,30 @@ function historyHtml(txs){
   for(const t of txs){const day=t.date.slice(0,10);if(day!==last){out+=`<div class="day">${d2(day)}</div>`;last=day;}
     out+=`<div class="tx"><div class="w"><div>${esc(TYPES[t.type]||"Операция")}</div>${t.comment?`<div>${esc(t.comment)}</div>`:""}</div><div class="a ${t.amount>0?"p":""}">${t.amount>0?"+":""}${rub(t.amount)}</div></div>`;}
   return out;
+}
+
+async function loadExpenses(){
+  const j=await fetch("/api/d/expense",{credentials:"same-origin"}).then(r=>r.json()).catch(()=>null);
+  if(!j||!j.ok||!$("#exList"))return;
+  const st={pending:"На проверке",approved:"Утверждено",rejected:"Отклонено"};
+  $("#exList").innerHTML=j.claims.map(c=>`<div class="row"><span class="muted">${d2(c.date)} · ${esc(c.comment)} · ${st[c.status]}</span><span class="v">${rub(c.amount)}</span></div>`).join("");
+}
+async function sendExpense(){
+  const b=$("#exSend"),f=$("#exPhoto").files[0],say=t=>{$("#exMsg").textContent=t;};
+  if(!f)return say("Приложите фото.");
+  b.disabled=true;say("Отправляю…");
+  try{
+    const img=await createImageBitmap(f),k=Math.min(1,1280/Math.max(img.width,img.height)),cv=document.createElement("canvas");
+    cv.width=img.width*k;cv.height=img.height*k;cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+    const body=new FormData();body.append("amount",$("#exAmt").value.replace(/\s/g,""));body.append("comment",$("#exCom").value);
+    body.append("photo",await new Promise(r=>cv.toBlob(r,"image/jpeg",0.7)),"r.jpg");
+    const r=await fetch("/api/d/expense",{method:"POST",credentials:"same-origin",headers:{"X-CSRF":ME.csrf},body});
+    const j=await r.json().catch(()=>({}));
+    if(r.status===401)return load();
+    if(r.ok&&j.ok){say("Отправлено на проверку.");$("#exAmt").value=$("#exCom").value=$("#exPhoto").value="";loadExpenses();}
+    else say(j.message||"Не получилось отправить.");
+  }catch(_){say("Не получилось. Проверьте, появился ли чек в списке ниже.");loadExpenses();}
+  b.disabled=false;
 }
 
 async function payNow(){
