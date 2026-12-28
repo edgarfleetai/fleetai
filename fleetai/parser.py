@@ -363,6 +363,34 @@ def parse_message(message):
         "investor_debt_to_park": 0, "park_debt_to_investor": 0,
     }
 
+    # Explicit, itemized agreed-price order; no free-text price inference.
+    order = re.fullmatch(r"(\d{3})\s+заказ-наряд:\s*(.+)", raw, re.I)
+    if order:
+        data["car_code"] = order.group(1)
+        lines = order.group(2).split(";")
+        if len(lines) > 30:
+            return data
+        parts = []
+        for line in lines:
+            item = re.fullmatch(r"\s*([^;=/\r\n]{1,120}?)\s*=\s*(\d{1,8})\s*", line)
+            if not item or not item.group(1).strip():
+                return data
+            parts.append({"part": item.group(1).strip(), "category": "Заказ-наряд",
+                          "price": int(item.group(2)), "labor": 0, "brand": "", "position": ""})
+        total = sum(p["price"] for p in parts)
+        if not total or total > 99999999:
+            return data
+        data.update(type="repair", category="Заказ-наряд",
+                    description="Заказ-наряд (согласованные цены): " + "; ".join(
+                        f"{p['part']} — {p['price']} ₽" for p in parts),
+                    parts=parts, part=parts[0]["part"], part_price=total, total=total,
+                    agreed_order=True)
+        return data
+
+    # Malformed explicit orders must never fall back to heuristic parsing.
+    if re.match(r"^\d{3}\s+заказ-наряд\b", raw, re.I):
+        return data
+
     car = re.match(r"^\s*(\d{3})\b", text)
     if car:
         data["car_code"] = car.group(1).strip()
