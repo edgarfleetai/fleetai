@@ -585,6 +585,26 @@ def create_app(config=None):
                 audit("operation", "Записано: " + r["raw"], car=r["raw"].split()[0], op_ids=new_ids)
         return jsonify(ok=ok, results=results), (200 if ok else 400)
 
+    @app.post("/api/v4/op/<int:op_id>/repair-cost")
+    def repair_cost_change(op_id):
+        write_guard()
+        if ops_save:
+            abort(403)
+        from . import repair_cost
+        from sqlalchemy import text
+        values = (request.get_json(silent=True) or {}).get("data") or {}
+        with engine.connect() as c:
+            row = c.execute(text("SELECT o.car_code, o.type, o.amount FROM operations o WHERE o.id=:id AND EXISTS (SELECT 1 FROM expenses e WHERE e.operation_id=o.id)"), {"id": op_id}).mappings().first()
+        if not row or row["type"] not in ("repair", "service", "expense"):
+            return jsonify(ok=False, message="Расход не найден"), 404
+        try:
+            old = repair_cost.save(engine, op_id, values.get("actual_cost"), values.get("reason"))
+        except ValueError as e:
+            return jsonify(ok=False, message=str(e)), 400
+        clear_cache()
+        audit("repair_cost", f"Себестоимость #{op_id}: {old} → {values.get('actual_cost')}", car=row["car_code"], op_ids=[op_id])
+        return jsonify(ok=True, message="Себестоимость сохранена; согласованная цена не изменена")
+
     @app.post("/api/v4/op/<int:op_id>/allocation")
     def income_allocation_change(op_id):
         write_guard()
