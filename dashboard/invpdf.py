@@ -86,7 +86,7 @@ def build(report, notes, car_info):
         story += [Spacer(1, 6), P("Из полной выручки по соглашению исключено из распределения: " + rub(T.get("personal_income")), sub)]
         for e in (report.get("lines") or {}).get("income", []):
             if e.get("allocation") == "owner":
-                story.append(P(escape(str(e.get("car", "")) + " · " + rub(e.get("amount")) + " · " + str(e.get("allocation_reason", ""))), sub))
+                story.append(P(escape(str(e.get("car", "")) + " · " + rub(e.get("amount"))), sub))
     pay = f"Доля инвестора {rub(T.get('investor_part'))}"
     if fixed:
         pay += f" − GPS и гараж {rub(fixed)}"
