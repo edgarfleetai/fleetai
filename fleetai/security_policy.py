@@ -21,6 +21,7 @@ CONTRACT_ENDPOINTS = frozenset({
     'driver_contract_preview_pdf', 'driver_contract_pdf',
 })
 DRIVER_ENDPOINTS = {
+    'driver_expense': frozenset({'GET', 'HEAD', 'POST'}),
     'driver_portal_mvp': frozenset({'GET', 'HEAD'}),
     'api_driver_mvp': frozenset({'GET', 'HEAD'}),
     'api_driver_create_bank_payment': frozenset({'POST'}),
