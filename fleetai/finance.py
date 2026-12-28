@@ -16,6 +16,7 @@ from .models import (
     InvestorSettlement,
 )
 from .utils import normalize_code
+from .income_allocation import owner_operation_ids
 
 
 INVESTOR_ONLY_TYPES = {
@@ -205,6 +206,10 @@ def investor_balance_for_car(session, car):
         if _same_car(row, car_code)
     )
 
+    owner_ids = owner_operation_ids(session)
+    personal_income = sum((row.amount or 0) for row in session.query(Income).all()
+                          if _same_car(row, car_code) and row.operation_id in owner_ids)
+
     payouts = sum(
         (row.amount or 0)
         for row in session.query(InvestorPayout).all()
@@ -256,7 +261,7 @@ def investor_balance_for_car(session, car):
     )
 
     # Обычные расходы делятся между сторонами.
-    normal_profit_for_split = income - shared_expenses
+    normal_profit_for_split = income - personal_income - shared_expenses
 
     investor_share_raw = round(
         normal_profit_for_split * percent / 100
@@ -292,7 +297,7 @@ def investor_balance_for_car(session, car):
     )
 
     park_share_total = (
-        park_share_raw
+        park_share_raw + personal_income
         - park_only_expenses
         + debt_repaid
     )
@@ -690,6 +695,11 @@ def calculate_period_for_car(session, car, start, end):
         )
     )
 
+    owner_ids = owner_operation_ids(session)
+    personal_income = sum((row.amount or 0) for row in session.query(Income).all()
+                          if _same_car(row, car_code) and row.date and start <= row.date < end
+                          and row.operation_id in owner_ids)
+
     shared_expenses, investor_only_expenses, park_only_expenses = (
         _split_expenses(session, car_code, start, end)
     )
@@ -705,7 +715,7 @@ def calculate_period_for_car(session, car, start, end):
     )
 
     investor_percent = car.investor_percent or 0
-    profit_for_split = income - shared_expenses
+    profit_for_split = income - personal_income - shared_expenses
 
     if car.owner_type == "investor":
         investor_share_raw = round(
@@ -828,7 +838,7 @@ def calculate_period_for_car(session, car, start, end):
     )
 
     owner_amount = (
-        owner_share_raw
+        owner_share_raw + personal_income
         - park_only_expenses
         + debt_repaid_by_profit
     )
@@ -849,6 +859,8 @@ def calculate_period_for_car(session, car, start, end):
 
     return {
         "income": income,
+        "personal_income": personal_income,
+        "shared_income": income - personal_income,
         "expenses": total_expenses,
         "shared_expenses": shared_expenses,
         "investor_only_expenses": investor_only_expenses,
