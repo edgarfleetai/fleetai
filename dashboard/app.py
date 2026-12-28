@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, request, send_file, session
 
-from . import claims
+from . import claims, vehicle_status
 from werkzeug.security import check_password_hash
 
 from . import accrual, actions, assistant, board, cabinet, contracts, data, finance, history, invcab, invnotes, invpdf, invreport, ops, payfix, rent, service, tasks, wialon
@@ -584,6 +584,30 @@ def create_app(config=None):
             if r.get("ok") and r.get("raw"):
                 audit("operation", "Записано: " + r["raw"], car=r["raw"].split()[0], op_ids=new_ids)
         return jsonify(ok=ok, results=results), (200 if ok else 400)
+
+    @app.get("/api/v4/vehicle-status/<code>")
+    def vehicle_status_history(code):
+        api_owner()
+        return jsonify(events=vehicle_status.list_events(engine, code))
+
+    @app.post("/api/v4/vehicle-status")
+    def vehicle_status_change():
+        write_guard()
+        if ops_save:
+            abort(403)
+        body = request.get_json(silent=True) or {}
+        key = str(body.get("key") or "")[:64]
+        payload = body.get("data") or {}
+        if len(key) < 16 or not isinstance(payload, dict):
+            return jsonify(ok=False, message="Некорректная операция"), 400
+        try:
+            from fleetai import db as fleet_db
+            status, result = vehicle_status.change(fleet_db.engine, payload, key, current_owner())
+        except Exception:
+            app.logger.exception("Vehicle status change failed")
+            return jsonify(ok=False, message="Не удалось изменить статус; данные не сохранены"), 500
+        clear_cache()
+        return jsonify(result), status
 
     @app.post("/api/v4/act/<name>")
     def run_action(name):

@@ -11,7 +11,7 @@ from datetime import date, datetime
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
 
-from fleetai.models import Car, DriverWalletTransaction
+from fleetai.models import Car, DriverWalletTransaction, DriverDebt
 from fleetai.routes import calculate_driver_payment, driver_debt_summary, effective_daily_rent
 
 from .data import RETIRED_CODES
@@ -29,14 +29,15 @@ def rent_overview(engine):
     out = []
     with Session(engine) as s:
         cars = [c for c in s.query(Car).order_by(Car.code).all()
-                if str(c.code).strip() not in RETIRED_CODES and (c.driver or "").strip()]
+                if str(c.code).strip() not in RETIRED_CODES]
         for car in cars:
             code = str(car.code).strip()
             wallet = s.query(func.coalesce(func.sum(DriverWalletTransaction.amount), 0)).filter(
                 func.trim(DriverWalletTransaction.car_code) == code).scalar() or 0
-            calc = calculate_driver_payment(s, car)
-            debts = [d for d in driver_debt_summary(s, car.driver or "")
-                     if str(d.get("car_code") or "").strip() == code and int(d.get("balance") or 0) > 0]
+            calc = calculate_driver_payment(s, car) if (car.driver or "").strip() else {}
+            debts = [{"driver_name": d.driver_name, "balance": d.balance, "reason": d.reason,
+                      "created_at": _iso(d.created_at)} for d in s.query(DriverDebt).filter(
+                          func.trim(DriverDebt.car_code) == code, DriverDebt.balance > 0).all()]
             last = s.query(DriverWalletTransaction).filter(
                 func.trim(DriverWalletTransaction.car_code) == code).order_by(
                 DriverWalletTransaction.date.desc(), DriverWalletTransaction.id.desc()).limit(8).all()
@@ -45,7 +46,7 @@ def rent_overview(engine):
                 func.trim(DriverWalletTransaction.car_code) == code,
                 DriverWalletTransaction.transaction_type == "daily_rent").scalar()
             out.append({
-                "code": code, "driver": (car.driver or "").strip(),
+                "code": code, "driver": (car.driver or "").strip(), "status": car.status or "",
                 "daily_rent": int(effective_daily_rent(car) or 0) * KOP,
                 "weekly_payment": int(car.weekly_payment or 0) * KOP,
                 "deposit": int(car.driver_deposit or 0) * KOP,
@@ -58,7 +59,7 @@ def rent_overview(engine):
                 "period_start": _iso(calc.get("period_start")), "period_end": _iso(calc.get("period_end")),
                 "debt_total": debt_total * KOP,
                 "accrued_to": accrued.date().isoformat() if accrued else "",
-                "debts": [{"amount": int(d.get("balance") or 0) * KOP, "reason": d.get("reason") or "",
+                "debts": [{"driver": d.get("driver_name") or "", "amount": int(d.get("balance") or 0) * KOP, "reason": d.get("reason") or "",
                            "created_at": d.get("created_at") or ""} for d in debts],
                 "transactions": [{"date": _iso(t.date), "amount": int(t.amount or 0) * KOP,
                                   "type": t.transaction_type or "", "comment": (t.comment or "")[:160]} for t in last],

@@ -51,7 +51,7 @@ def car_status(status, driver):
         return "repair"
     if driver and "работ" in s:
         return "rented"
-    if "работ" in s or "прост" in s or not s:
+    if s == "свободна" or "работ" in s or "прост" in s or not s:
         return "free"
     return "notready"
 
