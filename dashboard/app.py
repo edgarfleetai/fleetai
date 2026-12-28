@@ -560,6 +560,38 @@ def create_app(config=None):
         if not same_origin() or not hmac.compare_digest(session.get("csrf", ""), request.headers.get("X-CSRF", "")):
             abort(403)
 
+    @app.get("/api/v4/notebook")
+    def notebook_view():
+        api_owner()
+        from . import notebook
+        try:
+            return jsonify(ok=True, **notebook.read(engine, request.args.get("day") or __import__("datetime").date.today().isoformat()))
+        except ValueError as e:
+            return jsonify(ok=False, message=str(e)), 400
+
+    @app.post("/api/v4/notebook/<what>")
+    def notebook_change(what):
+        write_guard()
+        from . import notebook
+        from fleetai import db as fleet_db
+        data = (request.get_json(silent=True) or {}).get("data") or {}
+        try:
+            day = notebook.check_day(str(data.get("day") or ""))
+            if what == "save":
+                revision = notebook.save(fleet_db.engine, day, data.get("body"), data.get("revision"))
+                return jsonify(ok=True, revision=revision)
+            if what == "analyze":
+                body = str(data.get("body") or "")
+                if len(body) > 40000:
+                    raise ValueError("Заметка слишком длинная")
+                return jsonify(ok=True, entries=notebook.analyze(engine, body))
+            if what == "mark":
+                notebook.mark(fleet_db.engine, day, str(data.get("entry_key") or ""), data.get("detail") or "Проверено владельцем")
+                return jsonify(ok=True)
+            return jsonify(ok=False, message="Неизвестное действие"), 400
+        except (ValueError, TypeError) as e:
+            return jsonify(ok=False, message=str(e)), 400
+
     @app.post("/api/v4/ops/preview")
     def ops_preview():
         write_guard()
