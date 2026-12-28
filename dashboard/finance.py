@@ -76,7 +76,7 @@ def fleet_finance(engine, period="current", now=None):
                 "investor_name": car.investor_name or "", "investor_percent": int(car.investor_percent or 0),
                 "owner_type": car.owner_type or "own",
                 "period_start": start.date().isoformat(), "period_end": period_display_end(end).date().isoformat(),
-                "actual_expenses": _k(calc["expenses"] - actual_delta), "repair_margin": _k(margin), "income": _k(calc["income"]), "personal_income": _k(calc["personal_income"]), "shared_income": _k(calc["shared_income"]), "expenses": _k(calc["expenses"]),
+                "actual_expenses": _k(calc["expenses"] - actual_delta), "repair_margin": _k(margin), "actual_profit": _k(calc["profit"] + actual_delta), "income": _k(calc["income"]), "personal_income": _k(calc["personal_income"]), "shared_income": _k(calc["shared_income"]), "expenses": _k(calc["expenses"]),
                 "shared_expenses": _k(calc["shared_expenses"]),
                 "investor_only_expenses": _k(calc["investor_only_expenses"]),
                 "park_only_expenses": _k(calc["park_only_expenses"]),
