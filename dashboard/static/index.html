@@ -455,7 +455,7 @@ function stackBars(){const W=640,H=230,pl=44,pb=24,pt=10;const keys=["park","ily
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Поступления по собственникам по месяцам">${out}</svg></div>`;}
 
 /* ===== navigation with sliding pill ===== */
-const NAV=[["home","Главная"],["cars","Автомобили"],["drivers","Водители"],["rent","Аренда"],["finance","Финансы"],["investors","Инвесторы"],["repairs","Ремонты"],["contracts","Договоры"],["tasks","Задачи"],["monitor","Мониторинг"],["settings","Настройки"]];
+const NAV=[["home","Главная"],["cars","Автомобили"],["rent","Аренда"],["finance","Финансы"],["investors","Инвесторы"],["repairs","Ремонты"],["contracts","Договоры"],["tasks","Задачи"],["monitor","Мониторинг"],["settings","Настройки"]];
 $("#nav").insertAdjacentHTML("beforeend",NAV.map(([k,l])=>`<a href="#${k}" data-k="${k}">${l}</a>`).join(""));
 let prevL=null;
 function movePill(instant){const a=$("#nav a.on");const ind=$("#ind");if(!a)return;const nav=$("#nav");const L0=a.offsetLeft,R0=a.offsetLeft+a.offsetWidth;
@@ -466,7 +466,7 @@ function movePill(instant){const a=$("#nav a.on");const ind=$("#ind");if(!a)retu
     ind.style.transition=right?`right ${fast}, left ${slow}`:`left ${fast}, right ${slow}`;}
   ind.style.left=L0+"px";ind.style.right=(nav.clientWidth-R0)+"px";prevL=L0;
   const nr=nav.getBoundingClientRect(),ar=a.getBoundingClientRect();if(ar.left<nr.left||ar.right>nr.right)nav.scrollTo({left:a.offsetLeft-nav.clientWidth/2+a.offsetWidth/2,behavior:instant?"auto":"smooth"});}
-function route(){const k=(location.hash||"#home").slice(1);const v=NAV.some(n=>n[0]===k)?k:"home";
+function route(){if(location.hash==="#drivers"){location.replace("#rent");return;}const k=(location.hash||"#home").slice(1);const v=NAV.some(n=>n[0]===k)?k:"home";
   document.querySelectorAll("#nav a").forEach(a=>{const on=a.dataset.k===v;a.classList.toggle("on",on);on?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current");});
   if(monTimer){clearInterval(monTimer);monTimer=null;}
   movePill(false);closeLayer();const pg=$("#page");pg.classList.add("enter");(VIEWS[v]||stub(v))();setTimeout(()=>pg.classList.remove("enter"),600);window.scrollTo(0,0);}
