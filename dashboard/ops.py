@@ -91,7 +91,7 @@ def public(items):
     return [{k: v for k, v in i.items() if k != "_parsed"} for i in items]
 
 
-def commit(message, key, engine, save=None):
+def commit(message, key, engine, save=None, allocations=None):
     """Save every part with the old FleetAI save_operation. Returns (ok, results)."""
     if save is None:
         from fleetai.routes import save_operation as save
@@ -108,6 +108,17 @@ def commit(message, key, engine, save=None):
             _done.pop(key, None)
         return False, [{"ok": False, "message": i["problem"] or "", "raw": i["raw"]} for i in items if i["problem"]] or \
             [{"ok": False, "message": "Пустая команда"}]
+    from fleetai.income_allocation import tagged
+    allocations = allocations or []
+    try:
+        for n, i in enumerate(items):
+            a = allocations[n] if n < len(allocations) else {}
+            if i['type'] == 'income':
+                i['_parsed']['raw'] = tagged(i['_parsed']['raw'], a.get('mode', 'shared'), a.get('reason', ''))
+    except (ValueError, TypeError, AttributeError) as e:
+        with _lock:
+            _done.pop(key, None)
+        return False, [{'ok': False, 'message': str(e)}]
     results = []
     for i in items:
         r = save(i["_parsed"])
