@@ -455,7 +455,7 @@ function stackBars(){const W=640,H=230,pl=44,pb=24,pt=10;const keys=["park","ily
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Поступления по собственникам по месяцам">${out}</svg></div>`;}
 
 /* ===== navigation with sliding pill ===== */
-const NAV=[["home","Главная"],["cars","Автомобили"],["rent","Аренда"],["finance","Финансы"],["investors","Инвесторы"],["repairs","Ремонты"],["contracts","Договоры"],["tasks","Задачи"],["monitor","Мониторинг"],["settings","Настройки"]];
+const NAV=[["home","Главная"],["notebook","Блокнот"],["cars","Автомобили"],["rent","Аренда"],["finance","Финансы"],["investors","Инвесторы"],["repairs","Ремонты"],["contracts","Договоры"],["tasks","Задачи"],["monitor","Мониторинг"],["settings","Настройки"]];
 $("#nav").insertAdjacentHTML("beforeend",NAV.map(([k,l])=>`<a href="#${k}" data-k="${k}">${l}</a>`).join(""));
 let prevL=null;
 function movePill(instant){const a=$("#nav a.on");const ind=$("#ind");if(!a)return;const nav=$("#nav");const L0=a.offsetLeft,R0=a.offsetLeft+a.offsetWidth;
@@ -474,6 +474,30 @@ addEventListener("resize",()=>movePill(true));
 
 /* ===== views ===== */
 const VIEWS={};
+let NB={day:"",revision:0,body:"",marks:{},entries:[],timer:null,dirty:false,saving:null};
+const nbLabels={income:"Поступление",expense:"Расход",task:"Задача",review:"Уточнить"};
+async function nbSave(){
+  clearTimeout(NB.timer);
+  if(NB.saving){await NB.saving;if(NB.dirty)return nbSave();return;}
+  if(!NB.dirty)return;
+  const state=NB,body=state.body;state.dirty=false;
+  state.saving=(async()=>{try{const {data}=await opPost("/api/v4/notebook/save",{data:{day:state.day,body,revision:state.revision}});if(!data.ok)throw Error(data.message);state.revision=data.revision;const m=$("#nbState");if(m&&NB===state)m.textContent="Сохранено на сервере";}catch(e){state.dirty=true;const m=$("#nbState");if(m&&NB===state)m.textContent="Не сохранено: "+e.message;throw e;}finally{state.saving=null;}})();
+  return state.saving;
+}
+function nbRows(){const el=$("#nbRows");if(!el)return;el.innerHTML=NB.entries.map((e,n)=>`<div style="border-top:1px solid var(--stroke);padding:12px 0"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="plate">${esc(e.car||"—")}</span><b>${esc(nbLabels[e.kind])}</b><span class="tag ${e.kind==="review"?"t-warn":"t-mute"}">${NB.marks[e.key]?"Проверено":e.ambiguous?"Неоднозначный код/сумма":"Черновик"}</span>${e.amount==null?"":`<b style="margin-left:auto">${rub(e.amount*100)}</b>`}</div><div style="white-space:pre-wrap;margin:8px 0">${esc(e.raw)}</div>${NB.marks[e.key]?`<small>${esc(NB.marks[e.key])}</small>`:`<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-nbcheck="${n}">В строку проверки</button>${e.kind==="task"?`<button class="btn" data-nbtask="${n}">Создать задачу</button>`:""}<button class="btn" data-nbmark="${n}">Отметить проверенным</button></div>`}</div>`).join("")||"<div class='note'>Нет записей для разбора</div>";}
+async function nbLoad(day){if(NB.dirty||NB.saving)await nbSave();const data=await getJSON("/api/v4/notebook?day="+encodeURIComponent(day));NB={...data,entries:[],dirty:false,saving:null,timer:null};nbRender();}
+function nbRender(){if(!onView("notebook"))return;$("#page").innerHTML=`<div class="phead"><h1><span>Блокнот</span></h1><span id="nbState" style="color:var(--muted)">${NB.revision?"Сохранено на сервере":"Новая заметка"}</span></div><section class="panel glass"><header style="flex-wrap:wrap;gap:8px"><h2>Записи за день</h2><input class="inp" id="nbDay" type="date" value="${esc(NB.day)}" style="width:auto;height:38px"><select class="inp" id="nbDays" style="width:auto;height:38px"><option value="">История заметок</option>${(NB.days||[]).map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join("")}</select></header><div class="pbody"><textarea id="nbBody" class="inp" style="width:100%;min-height:320px;resize:vertical;font-size:16px;line-height:1.55;box-sizing:border-box" placeholder="686 ремонт... работа 3000 не оплачено&#10;550 стойка 1000 работа 500&#10;703 получил 10000">${esc(NB.body)}</textarea><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="nbSave">Сохранить текст</button><button class="btn lime" id="nbAnalyze">Разобрать записи</button></div><p style="font-size:12px;color:var(--muted)">Новый код машины переключает контекст. Ничего не попадает в финансовый учёт без отдельной проверки. Неоплаченные и неоднозначные записи оставляйте в блокноте.</p></div></section><section class="panel glass"><header><h2>На проверке</h2></header><div class="pbody" id="nbRows"></div></section>`;
+$("#nbBody").oninput=e=>{NB.body=e.target.value;NB.dirty=true;$("#nbState").textContent="Сохраняется…";clearTimeout(NB.timer);NB.timer=setTimeout(()=>nbSave().catch(()=>{}),700);};
+$("#nbSave").onclick=()=>nbSave().catch(e=>toast(e.message));
+$("#nbAnalyze").onclick=async()=>{try{await nbSave();const {data}=await opPost("/api/v4/notebook/analyze",{data:{day:NB.day,body:NB.body}});if(!data.ok)throw Error(data.message);NB.entries=data.entries;nbRows();}catch(e){toast(e.message);}};
+const changeDay=async d=>{if(!d)return;try{await nbLoad(d);}catch(e){toast(e.message);$("#nbDay").value=NB.day;}};
+$("#nbDay").onchange=e=>changeDay(e.target.value);$("#nbDays").onchange=e=>changeDay(e.target.value);
+$("#nbRows").onclick=async ev=>{const b=ev.target.closest("[data-nbcheck],[data-nbtask],[data-nbmark]");if(!b)return;const n=Number(b.dataset.nbcheck??b.dataset.nbtask??b.dataset.nbmark),e=NB.entries[n];if(!e)return;try{if(b.hasAttribute("data-nbcheck")){const inp=$("#cmd");inp.value=e.command||((e.car?e.car+" ":"")+e.raw);inp.dispatchEvent(new Event("input"));inp.focus();window.scrollTo({top:0,behavior:"smooth"});toast("Проверьте команду и сумму перед сохранением");return;}let detail="Проверено вручную";if(b.hasAttribute("data-nbtask")){const {data:r}=await opPost("/api/v4/tasks",{data:{car_code:e.car,title:e.raw}});if(!r.ok)throw Error(r.message);detail="Задача #"+r.id;}else if(!confirm("Отметить запись проверенной? Это не создаёт финансовую операцию."))return;const {data:r}=await opPost("/api/v4/notebook/mark",{data:{day:NB.day,entry_key:e.key,detail}});if(!r.ok)throw Error(r.message);NB.marks[e.key]=detail;nbRows();}catch(err){toast(err.message);}};
+if(NB.entries.length)nbRows();else $("#nbRows").innerHTML="<div class='note'>Нажмите «Разобрать записи».</div>";
+}
+VIEWS.notebook=async function(){shell("Блокнот");try{await nbLoad(NB.day||new Date(Date.now()+3*3600000).toISOString().slice(0,10));}catch(e){if(onView("notebook"))failed("Блокнот",e);}};
+addEventListener("beforeunload",e=>{if(NB.dirty||NB.saving){e.preventDefault();e.returnValue="";}});
+
 let PLAN=0,HOMELOAD=0;
 function fillDaily(){const n=90,arr=new Array(n).fill(0),t0=new Date(TODAY);t0.setHours(0,0,0,0);
   (JRN?JRN.operations:[]).filter(o=>o.dir==="in"&&o.type==="income").forEach(o=>{const d=new Date(o.date);d.setHours(0,0,0,0);const i=n-1-Math.round((t0-d)/864e5);if(i>=0&&i<n)arr[i]+=o.amount;});
