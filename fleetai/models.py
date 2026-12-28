@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, Text
+from sqlalchemy import Column, Integer, String, DateTime, Text, LargeBinary
 from .db import Base
 
 
@@ -268,3 +268,15 @@ class WarehouseMovement(Base):
     movement_type = Column(String)
     date = Column(DateTime, default=datetime.now)
     comment = Column(Text)
+
+
+class DriverExpenseClaim(Base):
+    __tablename__ = "driver_expense_claims"
+    id = Column(Integer, primary_key=True)
+    car_code = Column(String, nullable=False)
+    driver_name = Column(String, default="")
+    amount = Column(Integer, nullable=False)
+    comment = Column(Text, default="")
+    photo = Column(LargeBinary, nullable=False)
+    status = Column(String, default="pending", nullable=False)
+    created_at = Column(DateTime, default=datetime.now)
