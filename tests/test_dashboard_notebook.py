@@ -29,6 +29,23 @@ class NotebookTests(unittest.TestCase):
         rows = notebook.parse("665 надо купить привод\n621 3500\n999 ремонт 3000", self.codes)
         self.assertEqual([r["kind"] for r in rows], ["task","review","review"])
 
+    def test_itemized_amounts(self):
+        row = notebook.parse("404 масло 2500 фильтр 500 замена 700", self.codes)[0]
+        self.assertEqual(row["amount"], 3700)
+        self.assertEqual(row["parts"], [
+            {"name": "масло", "amount": 2500},
+            {"name": "фильтр", "amount": 500},
+            {"name": "замена", "amount": 700},
+        ])
+
+    def test_grouped_amounts_and_small_prices(self):
+        row = notebook.parse("404 масло 2 500 фильтр 50 замена 700", self.codes)[0]
+        self.assertEqual(row["amount"], 3250)
+
+    def test_mileage_and_units_not_money(self):
+        row = notebook.parse("404 пробег 250000 км масло 2 литра 1400 фильтр 50", self.codes)[0]
+        self.assertEqual(row["amount"], 1450)
+
     def test_persistence_revision_and_marks(self):
         day = "2026-12-29"
         self.assertEqual(notebook.read(self.engine, day)["revision"], 0)

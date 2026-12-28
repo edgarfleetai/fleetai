@@ -56,6 +56,21 @@ def mark(engine, day, key, detail):
         if not old:
             c.execute(marks.insert().values(day=day, entry_key=key, detail=str(detail)[:500], updated_at=datetime.now()))
 
+def money_parts(raw):
+    """Extract whole-ruble prices; exclude explicit quantities and mileage."""
+    result = []
+    previous = 0
+    for m in re.finditer(r"(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})(?![\d.,])", raw):
+        before = raw[previous:m.start()].strip(" ,;:-")
+        after = raw[m.end():]
+        previous = m.end()
+        if re.match(r"\s*(?:л(?:итр\w*)?|шт(?:ук\w*)?|км|кг|мм|час\w*|дн\w*|%)(?![а-яё])", after, re.I) or re.search(r"\b(?:пробег|количество|кол-во|артикул)\s*[:=]?\s*$", before, re.I):
+            continue
+        amount = int(re.sub(r"\s", "", m.group()))
+        if amount > 0:
+            result.append({"name": before or "Сумма", "amount": amount})
+    return result
+
 def parse(body, codes):
     """Known codes at the start of a line or before a new phrase set context.
     Unknown or ambiguous amounts never become a ready payment automatically."""
@@ -88,7 +103,8 @@ def parse(body, codes):
             if not raw:
                 continue
             low = raw.lower()
-            amounts = [int(x) for x in re.findall(r"(?<!\d)\d{3,8}(?!\d)", raw)]
+            parts = money_parts(raw)
+            amounts = [p["amount"] for p in parts]
             kind = "review"
             if re.search(r"не\s*оплач|не\s*плат|не\s*делали|должен|долг|провер|не\s*помню",low):
                 kind = "review"
@@ -108,7 +124,7 @@ def parse(body, codes):
             base = f"{code}|{raw}"
             occurrences[base] = occurrences.get(base,0)+1
             key = hashlib.sha256(f"{base}|{occurrences[base]}".encode()).hexdigest()
-            entries.append(dict(key=key, car=code, raw=raw, kind=kind, amount=amount, command=command, ambiguous=ambiguous))
+            entries.append(dict(key=key, car=code, raw=raw, kind=kind, amount=amount, command=command, ambiguous=ambiguous, parts=parts if kind == "expense" else []))
     return entries
 
 def analyze(engine, body):
