@@ -2740,6 +2740,9 @@ def enforce_repair_total_from_raw(data):
 
 def save_operation(data):
     data = enforce_repair_total_from_raw(data)
+    from dashboard.repair_cost import costs, ensure, validate
+    if data.get("actual_cost") is not None:
+        ensure(Session.kw["bind"])
     session = Session()
 
     try:
@@ -2878,6 +2881,8 @@ def save_operation(data):
             data,
         )
     
+        if data.get("actual_cost") is not None and data["type"] in ("repair", "service", "expense"):
+            session.execute(costs.insert().values(operation_id=op.id, actual_cost=validate(data["actual_cost"]), updated_at=datetime.now(), reason="Согласованная цена услуги"))
         session.commit()
         op_id = op.id
     

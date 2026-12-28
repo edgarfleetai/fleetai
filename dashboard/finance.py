@@ -42,6 +42,9 @@ def _bounds(car, period, now):
 
 
 def fleet_finance(engine, period="current", now=None):
+    from .repair_cost import read
+    recorded_costs = read(engine)
+    from fleetai.models import Expense
     now = now or moscow_now()
     with Session(engine) as s:
         cars = [c for c in s.query(Car).order_by(Car.code).all()
@@ -60,12 +63,20 @@ def fleet_finance(engine, period="current", now=None):
                 RECURRING_RE.search(cat or "") for (cat,) in s.execute(text(
                     "SELECT category FROM expenses WHERE trim(car_code) = :c AND date >= :a AND date < :b"),
                     {"c": str(car.code).strip(), "a": start, "b": end}))
+            actual_delta = 0
+            margin = 0
+            for e in s.query(Expense).filter(Expense.car_code == car.code, Expense.date >= start, Expense.date < end).all():
+                if e.operation_id in recorded_costs:
+                    delta = int(e.amount or 0) - recorded_costs[e.operation_id]
+                    actual_delta += delta
+                    if car.owner_type == "investor" and (e.share_type or "shared") != "park_only":
+                        margin += delta
             rows.append({
                 "code": str(car.code).strip(), "owner": owner,
                 "investor_name": car.investor_name or "", "investor_percent": int(car.investor_percent or 0),
                 "owner_type": car.owner_type or "own",
                 "period_start": start.date().isoformat(), "period_end": period_display_end(end).date().isoformat(),
-                "income": _k(calc["income"]), "personal_income": _k(calc["personal_income"]), "shared_income": _k(calc["shared_income"]), "expenses": _k(calc["expenses"]),
+                "actual_expenses": _k(calc["expenses"] - actual_delta), "repair_margin": _k(margin), "actual_profit": _k(calc["profit"] + actual_delta), "income": _k(calc["income"]), "personal_income": _k(calc["personal_income"]), "shared_income": _k(calc["shared_income"]), "expenses": _k(calc["expenses"]),
                 "shared_expenses": _k(calc["shared_expenses"]),
                 "investor_only_expenses": _k(calc["investor_only_expenses"]),
                 "park_only_expenses": _k(calc["park_only_expenses"]),
@@ -99,7 +110,9 @@ def journal(engine, days=90, now=None):
         ops = conn.execute(text(
             "SELECT id, date, car_code, type, category, description, amount, raw_message FROM operations "
             "WHERE date >= :since ORDER BY date DESC, id DESC LIMIT 1000"), {"since": since}).mappings().all()
-    return {"days": days, "operations": [_op_row(o) for o in ops]}
+    from .repair_cost import read
+    cost = read(engine)
+    return {"days": days, "operations": [dict(_op_row(o), actual_cost=cost.get(o["id"])) for o in ops]}
 
 
 def operation(engine, op_id):
@@ -108,7 +121,8 @@ def operation(engine, op_id):
         o = conn.execute(text(
             "SELECT id, date, car_code, type, category, description, amount, raw_message FROM operations "
             "WHERE id = :i"), {"i": int(op_id)}).mappings().first()
-    return _op_row(o) if o else None
+    from .repair_cost import read
+    return dict(_op_row(o), actual_cost=read(engine).get(o["id"])) if o else None
 
 
 def _op_row(o):

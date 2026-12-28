@@ -109,10 +109,13 @@ def commit(message, key, engine, save=None, allocations=None):
         return False, [{"ok": False, "message": i["problem"] or "", "raw": i["raw"]} for i in items if i["problem"]] or \
             [{"ok": False, "message": "Пустая команда"}]
     from fleetai.income_allocation import tagged
+    from .repair_cost import validate
     allocations = allocations or []
     try:
         for n, i in enumerate(items):
             a = allocations[n] if n < len(allocations) else {}
+            if i['type'] in ('repair', 'service', 'expense') and a.get('actual_cost') not in (None, ''):
+                i['_parsed']['actual_cost'] = validate(a['actual_cost'])
             if i['type'] == 'income':
                 i['_parsed']['raw'] = tagged(i['_parsed']['raw'], a.get('mode', 'shared'), a.get('reason', ''))
     except (ValueError, TypeError, AttributeError) as e:
