@@ -396,6 +396,8 @@ def create_app(config=None):
                 parts.append(f"списано {x['charged']} дн. × {x['daily']} ₽")
             if x["downtime"]:
                 parts.append(f"простой {x['downtime']} дн.")
+            if x.get("refund_sum"):
+                parts.append(f"поправка за простой {x['refund_sum']:+} ₽")
             history.log("rent_accrual", f"Аренда {x['car']} ({how}): " + ", ".join(parts), car_code=x["car"],
                         actor=current_owner_safe(), source="dashboard")
 
@@ -413,6 +415,9 @@ def create_app(config=None):
         clear_cache()
         days = sum(x["charged"] for x in done)
         total = sum(x["charged"] * x["daily"] for x in done)
+        back = sum(x.get("refund_sum", 0) for x in done)
+        if back and not days:
+            return jsonify(ok=True, cars=done, message=f"Поправка за простой: {back:+} ₽")
         return jsonify(ok=True, cars=done, message=(f"Досписано: {days} дн. на {total:,} ₽ по {len(done)} маш.".replace(",", " ")
                                                     if done else "Всё уже списано по сегодняшний день"))
 
