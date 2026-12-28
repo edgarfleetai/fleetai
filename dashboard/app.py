@@ -577,13 +577,44 @@ def create_app(config=None):
         if len(key) < 16 or body.get("fingerprint") != ops.fingerprint(message):
             return jsonify(ok=False, results=[{"ok": False, "message": "Команда изменилась после проверки — проверьте ещё раз"}]), 409
         before = history.max_op_id(engine)
-        ok, results = ops.commit(message, key, engine, save=ops_save)
+        ok, results = ops.commit(message, key, engine, save=ops_save, allocations=body.get("allocations") or [])
         clear_cache()
         new_ids = history.op_ids_since(engine, before)
         for r in results:
             if r.get("ok") and r.get("raw"):
                 audit("operation", "Записано: " + r["raw"], car=r["raw"].split()[0], op_ids=new_ids)
         return jsonify(ok=ok, results=results), (200 if ok else 400)
+
+    @app.post("/api/v4/op/<int:op_id>/allocation")
+    def income_allocation_change(op_id):
+        write_guard()
+        if ops_save:
+            abort(403)
+        from fleetai import db as fleet_db
+        from fleetai.models import Operation, Income, Car, SettlementPeriod
+        from fleetai.income_allocation import tagged, allocation
+        body = request.get_json(silent=True) or {}
+        values = body.get("data") or {}
+        mode = values.get("mode")
+        reason = values.get("reason", "")
+        with fleet_db.Session() as s:
+            op = s.query(Operation).filter(Operation.id == op_id, Operation.type == "income").with_for_update().first()
+            if not op or not s.query(Income.id).filter(Income.operation_id == op_id).first():
+                return jsonify(ok=False, message="Поступление не найдено"), 404
+            if s.query(SettlementPeriod.id).filter(SettlementPeriod.car_code == op.car_code,
+                    SettlementPeriod.start_date <= op.date, SettlementPeriod.end_date > op.date).first():
+                return jsonify(ok=False, message="Расчётный период закрыт; требуется согласованная корректировка"), 409
+            try:
+                new_raw = tagged(op.raw_message, mode, reason)
+            except ValueError as e:
+                return jsonify(ok=False, message=str(e)), 400
+            old_mode, old_reason = allocation(op.raw_message)
+            code = op.car_code
+            op.raw_message = new_raw
+            s.commit()
+        clear_cache()
+        audit("income_allocation", f"Распределение #{op_id}: {old_mode} → {mode}; основание: {reason}", car=code, op_ids=[op_id])
+        return jsonify(ok=True, message="Распределение изменено; баланс водителя не затронут")
 
     @app.get("/api/v4/vehicle-status/<code>")
     def vehicle_status_history(code):
