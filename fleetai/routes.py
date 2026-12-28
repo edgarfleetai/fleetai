@@ -7309,6 +7309,12 @@ def api_driver_wallet_topup():
     if payment_method not in method_labels:
         return jsonify({"ok": False, "message": "Неизвестный способ оплаты"}), 400
 
+    from .income_allocation import tagged
+    try:
+        allocation_marker = tagged("", data.get("allocation", "shared"), data.get("allocation_reason", ""))
+    except ValueError as error:
+        return jsonify(ok=False, message=str(error)), 400
+
     session = Session()
     try:
         car = find_car(session, car_code)
@@ -7356,7 +7362,7 @@ def api_driver_wallet_topup():
             category="Аренда",
             description=f"Пополнение баланса водителя {driver_name} · {method_label}",
             amount=amount,
-            raw_message=operation_text,
+            raw_message=operation_text + (" " + allocation_marker if allocation_marker else ""),
         )
         session.add(op)
         session.flush()
