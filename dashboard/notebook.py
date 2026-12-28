@@ -98,7 +98,7 @@ def parse(body, codes):
                 kind = "review"
             elif code and re.search(r"получил|оплата аренды|заплатил|внес|внёс|частично",low) and len(amounts)==1:
                 kind = "income"
-            elif code and re.search(r"ремонт|работа|замен|масло|фильтр|колод|стойк|подшип|термостат|шины|генератор|сайлент|наконечник|материал|купил",low) and amounts:
+            elif code and re.search(r"ремонт|работ|замен|масл|фильтр|колод|стойк|подшип|термостат|шины|генератор|сайлент|наконечник|материал|купил",low) and amounts:
                 kind = "expense"
             amount = sum(amounts) if kind == "expense" else amounts[0] if kind == "income" else None
             if ambiguous:
