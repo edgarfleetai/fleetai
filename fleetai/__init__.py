@@ -32,6 +32,7 @@ def create_app(config=None):
             raise ValueError('Skipping legacy initialization is only supported in isolated tests')
         db.init_db(seed=False)
     from .routes import bp
+    from . import balances  # noqa: F401  Adds routes to the main blueprint.
     app.register_blueprint(bp)
     from .finance_readonly import bp as finance_readonly_bp
     app.register_blueprint(finance_readonly_bp)

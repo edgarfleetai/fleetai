@@ -25,8 +25,10 @@ def _start(s, code):
     w = DriverWalletTransaction
     last_change = s.query(func.max(w.date)).filter(
         func.trim(w.car_code) == code, w.transaction_type == "driver_change_balance").scalar()
-    if last_change:
-        return last_change
+    # The owner stated the real balance: earlier payments are already counted in it.
+    last_set = s.query(func.max(w.date)).filter(func.trim(w.car_code) == code, w.source == "balance_set").scalar()
+    if last_change or last_set:
+        return max(d for d in (last_change, last_set) if d)
     return s.query(func.min(w.date)).filter(func.trim(w.car_code) == code).scalar()
 
 

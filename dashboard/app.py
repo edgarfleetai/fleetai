@@ -19,6 +19,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, request, send_file, session
+
+from . import claims
 from werkzeug.security import check_password_hash
 
 from . import accrual, actions, assistant, board, cabinet, contracts, data, finance, history, invcab, invnotes, invpdf, invreport, ops, payfix, rent, service, tasks, wialon
@@ -602,6 +604,9 @@ def create_app(config=None):
                   ", ".join(f"{k}={v}" for k, v in shown.items()), car=car,
                   op_ids=history.op_ids_since(engine, before))
         return jsonify(result), status
+
+    claims.register(app, engine, api_owner=api_owner, write_guard=write_guard, clear_cache=clear_cache,
+                    audit=audit, writes_enabled=writes_enabled and not ops_save)
 
     @app.get("/api/v4/op/<int:op_id>")
     def operation_view(op_id):

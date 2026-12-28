@@ -20,6 +20,8 @@ from urllib.parse import quote
 from flask import abort, jsonify, request, send_file
 from sqlalchemy import func, text, update
 
+from . import claims
+
 COOKIE = "__Host-fa4d"
 MAX_PAYMENT = 200_000
 
@@ -248,6 +250,8 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
         resp = jsonify(ok=True)
         resp.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="Lax")
         return resp
+
+    claims.register_driver(app, open_car=open_car, gone=gone, csrf_ok=csrf_ok, writes_enabled=writes_enabled)
 
     def link_url(raw):
         return public_url + "/d#token=" + quote(raw, safe="")
