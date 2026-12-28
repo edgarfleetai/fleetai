@@ -46,6 +46,29 @@ class NotebookTests(unittest.TestCase):
         row = notebook.parse("404 пробег 250000 км масло 2 литра 1400 фильтр 50", self.codes)[0]
         self.assertEqual(row["amount"], 1450)
 
+    def test_agreed_work_order_exact_prices(self):
+        from fleetai.parser import parse_message
+        from fleetai.routes import enforce_repair_total_from_raw
+        data = parse_message("404 заказ-наряд: масло=3000; фильтр=700; замена=1000")
+        self.assertEqual(data["type"], "repair")
+        self.assertEqual(data["total"], 4700)
+        self.assertEqual([p["price"] for p in data["parts"]], [3000, 700, 1000])
+        self.assertEqual(enforce_repair_total_from_raw(data)["total"], 4700)
+        self.assertEqual([p["price"] for p in data["parts"]], [3000, 700, 1000])
+
+    def test_agreed_work_order_same_price_as_car_code(self):
+        from fleetai.parser import parse_message
+        from fleetai.routes import enforce_repair_total_from_raw
+        data = parse_message("404 заказ-наряд: фильтр=404; работа=700; скидочная позиция=0")
+        self.assertEqual(enforce_repair_total_from_raw(data)["total"], 1104)
+        self.assertEqual([p["price"] for p in data["parts"]], [404, 700, 0])
+
+    def test_malformed_work_order_rejected(self):
+        from fleetai.parser import parse_message
+        for raw in ("404 заказ-наряд: масло=-100", "404 заказ-наряд: масло=abc",
+                    "404 заказ-наряд: масло=0", "404 заказ-наряд: масло=500;"):
+            self.assertEqual(parse_message(raw)["type"], "unknown")
+
     def test_persistence_revision_and_marks(self):
         day = "2026-12-29"
         self.assertEqual(notebook.read(self.engine, day)["revision"], 0)
