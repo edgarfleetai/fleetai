@@ -67,6 +67,33 @@ def api_balances_adjust():
     return jsonify(ok=True)
 
 
+@bp.post("/api/balances-set")
+def api_balances_set():
+    """Owner states what the balance really is today; rent keeps accruing from it."""
+    data = request.get_json(silent=True) or {}
+    try:
+        target = int(str(data.get("balance")).strip())
+        daily = int(str(data.get("daily")).strip())
+    except ValueError:
+        return _fail("Нужны целые числа")
+    if abs(target) > 1_000_000 or not 0 < daily <= 100_000:
+        return _fail("Проверьте баланс и ставку")
+    with Session() as s:
+        car = find_car(s, normalize_code(data.get("code") or ""))
+        if not car or not car.driver:
+            return _fail("На машине нет водителя")
+        # Accrue everything up to today at the old rate before comparing.
+        current = driver_wallet_snapshot(s, car)["balance"]
+        car.daily_rent, car.weekly_payment = daily, daily * 7
+        if target != current:
+            s.add(Tx(car_code=normalize_code(car.code), driver_name=car.driver, amount=target - current,
+                     transaction_type="adjustment", source="balance_page",
+                     comment=f"Сверка: баланс {target} ₽, ставка {daily} ₽/сутки",
+                     date=moscow_now().replace(tzinfo=None)))
+        s.commit()
+    return jsonify(ok=True)
+
+
 @bp.post("/api/balances-delete/<int:tx_id>")
 def api_balances_delete(tx_id):
     with Session() as s:
@@ -181,12 +208,13 @@ const owed=d.cars.reduce((s,c)=>s+Math.max(-c.balance,0)+c.debt,0);
 $('top').innerHTML='Водители должны всего: <b class="r">'+rub(owed)+'</b>';
 $('claims').innerHTML=d.claims.map(x=>`<div class="c"><b>Чек: ${esc(x.car)} · ${esc(x.driver)}</b><br>${rub(x.amount)} · ${esc(x.comment)} · ${x.date}<br><a href="/balance-receipt/${x.id}" target="_blank">Открыть фото</a><br><button onclick="review(${x.id},true)">Утвердить</button><button onclick="review(${x.id},false)">Отклонить</button></div>`).join('');
 $('cars').innerHTML=d.cars.map(c=>`<details class="c"><summary>${esc(c.code)} · ${esc(c.driver||'без водителя')} <b class="${c.balance<0?'r':'g'}">${rub(c.balance)}</b>${c.debt?` <span class="r">долг ${rub(c.debt)}</span>`:''}</summary>${c.driver?`
-<button data-c="${esc(c.code)}" onclick="topup(this.dataset.c)">Пополнить</button><button data-c="${esc(c.code)}" onclick="adjust(this.dataset.c)">Корректировать</button><button data-c="${esc(c.code)}" onclick="link(this.dataset.c)">Ссылка водителю</button><button data-c="${esc(c.code)}" onclick="off(this.dataset.c)">Отключить ссылки</button>`:''}
+<button data-c="${esc(c.code)}" onclick="topup(this.dataset.c)">Пополнить</button><button data-c="${esc(c.code)}" onclick="setBalance(this.dataset.c)">Выставить баланс</button><button data-c="${esc(c.code)}" onclick="adjust(this.dataset.c)">Корректировать</button><button data-c="${esc(c.code)}" onclick="link(this.dataset.c)">Ссылка водителю</button><button data-c="${esc(c.code)}" onclick="off(this.dataset.c)">Отключить ссылки</button>`:''}
 <button data-c="${esc(c.code)}" onclick="hist(this)">История</button><div></div></details>`).join('')}
 async function done(p){if(await p)load()}
 function review(id,approve){if(confirm(approve?'Утвердить и зачислить на баланс?':'Отклонить чек?'))done(api('/api/balances-claim/'+id,{approve}))}
 function topup(code){const amount=prompt('Сумма пополнения, ₽');if(amount&&confirm(`Пополнить ${code} на ${amount} ₽?`))done(api('/api/driver-wallet/topup',{car_code:code,amount,payment_method:'cash'}))}
 function adjust(code){const amount=prompt('Сумма, ₽ (с минусом — списать)');if(!amount)return;const comment=prompt('Причина');if(comment)done(api('/api/balances-adjust',{code,amount,comment}))}
+function setBalance(code){const balance=prompt('Какой баланс СЕГОДНЯ, ₽ (долг с минусом, например -4000)');if(balance===null||balance==='')return;const daily=prompt('Аренда в сутки, ₽');if(daily&&confirm(`${code}: баланс ${balance} ₽, аренда ${daily} ₽ в сутки. Сохранить?`))done(api('/api/balances-set',{code,balance,daily}))}
 async function link(code){const d=await api('/api/balances-link',{code});if(d)prompt('Скопируйте и отправьте водителю (24 часа, один вход)',d.url)}
 async function off(code){if(confirm('Отключить доступ по ссылкам?')&&await api('/api/balances-link',{code,revoke:true}))alert('Отключено')}
 async function hist(b){const d=await api('/api/balances-history/'+encodeURIComponent(b.dataset.c));if(!d)return;

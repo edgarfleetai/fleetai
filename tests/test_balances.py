@@ -52,3 +52,18 @@ def test_driver_sends_receipt_through_real_protection(secure_app):
     assert driver.get('/driver-expense?code=T1', base_url=base).status_code == 200
     assert driver.get('/api/balances-overview', base_url=base).status_code == 403
     assert driver.get('/balance-receipt/1', base_url=base).status_code == 403
+
+
+def test_owner_sets_todays_balance_and_rate(secure_app):
+    from fleetai.routes import driver_wallet_snapshot
+    with Session() as s:
+        s.add(Car(code='897', driver='Alice', daily_rent=1800))
+        s.commit()
+    view = secure_app.view_functions['main.api_balances_set']
+    for _ in range(2):  # repeating the same reconciliation changes nothing
+        with secure_app.test_request_context(method='POST', json={'code': '897', 'balance': '-4000', 'daily': '2000'}):
+            assert view().json['ok']
+    with Session() as s:
+        car = s.query(Car).filter_by(code='897').one()
+        assert car.daily_rent == 2000 and car.weekly_payment == 14000
+        assert driver_wallet_snapshot(s, car)['balance'] == -4000
