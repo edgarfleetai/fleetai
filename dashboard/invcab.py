@@ -99,7 +99,7 @@ def public_report(report, notes, car_info):
         "total": {k: T.get(k, 0) for k in keys},
         "fixed": fixed,
         "to_pay": (T.get("investor_part") or 0) - fixed - (T.get("payouts") or 0),
-        "income_allocations": [{"date": e.get("date", "")[:10], "car": e.get("car", ""), "amount": e.get("amount", 0), "reason": e.get("allocation_reason", "")} for e in lines.get("income") or [] if e.get("allocation") == "owner"],
+        "income_allocations": [{"date": e.get("date", "")[:10], "car": e.get("car", ""), "amount": e.get("amount", 0)} for e in lines.get("income") or [] if e.get("allocation") == "owner"],
         "expenses": [{"date": e.get("date", "")[:10], "car": e.get("car", ""), "amount": e.get("amount", 0),
                       "what": e.get("what") or e.get("text") or e.get("category") or "",
                       "category": e.get("category", ""), "share": e.get("share", "shared"),
