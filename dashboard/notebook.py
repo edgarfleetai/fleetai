@@ -1,6 +1,8 @@
 """Owner-only draft notebook. Parsing never posts financial operations."""
 import re
 import hashlib
+from contextvars import ContextVar
+from contextlib import contextmanager
 from datetime import date, datetime
 from sqlalchemy import MetaData, Table, Column, String, Text, Integer, DateTime, select, inspect, text
 
@@ -131,3 +133,35 @@ def analyze(engine, body):
     with engine.connect() as c:
         codes = [str(x[0]).strip() for x in c.execute(text("SELECT code FROM cars"))]
     return parse(body, codes)
+
+# Internal context, set only by the authenticated dashboard endpoint.
+_posting = ContextVar("notebook_posting", default=None)
+
+@contextmanager
+def posting(engine, day, key):
+    day = check_day(day)
+    if not re.fullmatch(r"[a-f0-9]{64}", key):
+        raise ValueError("Неверный идентификатор записи")
+    meta.create_all(engine, checkfirst=True)
+    token = _posting.set((day, key))
+    try:
+        yield
+    finally:
+        _posting.reset(token)
+
+def record_operation(session, op_id):
+    """Insert the unique mark in the SAME transaction as the money operation.
+    A concurrent/repeated insert fails, rolling back the duplicate transaction."""
+    context = _posting.get()
+    if context is None:
+        return
+    day, key = context
+    session.execute(marks.insert().values(day=day, entry_key=key,
+        detail=f"Записано. Операция #{int(op_id)}", updated_at=datetime.now()))
+
+def get_entry(engine, day, key):
+    data = read(engine, day)
+    entry = next((e for e in analyze(engine, data["body"]) if e["key"] == key), None)
+    if not entry or entry["kind"] not in ("income", "expense"):
+        raise ValueError("Финансовая запись не найдена. Повторите разбор заметки.")
+    return entry, data["marks"].get(key)
