@@ -92,7 +92,7 @@ def weekly_payments(engine, offset=0, today=None):
             if not code or re.search(r"залог|депозит|вознаграждение|продаж|страхов", raw + " " + desc):
                 continue
             explicit = category == "аренда"
-            legacy = category in ("", "доход") and bool(re.search(r"\\bполучил[аи]?\\b", raw))
+            legacy = category in ("", "доход") and bool(re.search(r"\bполучил[аи]?\b", raw))
             if not (explicit or legacy):
                 continue
             amount = int(op.amount or 0) * KOP
