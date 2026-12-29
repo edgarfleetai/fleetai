@@ -6,12 +6,14 @@ old site also runs _sync_daily_rent (it writes daily accruals) before showing a
 wallet; the dashboard never does, so the wallet is "as of the last accrual
 made by FleetAI".
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+import re
 
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
 
-from fleetai.models import Car, DriverWalletTransaction, DriverDebt
+from fleetai.models import Car, DriverWalletTransaction, DriverDebt, Operation
 from fleetai.routes import calculate_driver_payment, driver_debt_summary, effective_daily_rent
 
 from .data import RETIRED_CODES
@@ -65,6 +67,45 @@ def rent_overview(engine):
                                   "type": t.transaction_type or "", "comment": (t.comment or "")[:160]} for t in last],
             })
     return {"rentals": out}
+
+
+def weekly_payments(engine, offset=0, today=None):
+    """Booked rental receipts, not wallet movements. A wallet credit of an
+    existing receipt must not count twice. Dates follow the Moscow work week."""
+    offset = int(offset)
+    if not -104 <= offset <= 0:
+        raise ValueError("Неделя вне доступного диапазона")
+    today = today or datetime.now(ZoneInfo("Europe/Moscow")).date()
+    start = today - timedelta(days=today.weekday()) + timedelta(weeks=offset)
+    end = start + timedelta(days=7)
+    by_car = {}
+    with Session(engine) as s:
+        rows = s.query(Operation).filter(
+            Operation.type == "income", Operation.date >= datetime.combine(start, datetime.min.time()),
+            Operation.date < datetime.combine(end, datetime.min.time())
+        ).order_by(Operation.date, Operation.id).all()
+        for op in rows:
+            code = str(op.car_code or "").strip()
+            raw = (op.raw_message or "").lower()
+            desc = (op.description or "").lower()
+            category = (op.category or "").strip().lower()
+            if not code or re.search(r"залог|депозит|вознаграждение|продаж|страхов", raw + " " + desc):
+                continue
+            explicit = category == "аренда"
+            legacy = category in ("", "доход") and bool(re.search(r"\\bполучил[аи]?\\b", raw))
+            if not (explicit or legacy):
+                continue
+            amount = int(op.amount or 0) * KOP
+            if not amount:
+                continue
+            row = by_car.setdefault(code, {"code": code, "paid": 0, "legacy": 0, "payments": []})
+            row["paid"] += amount
+            if legacy:
+                row["legacy"] += amount
+            row["payments"].append({"date": _iso(op.date), "amount": amount,
+                                    "description": op.description or "", "legacy": legacy})
+    return {"start": start.isoformat(), "end": (end-timedelta(days=1)).isoformat(),
+            "offset": offset, "rows": list(by_car.values())}
 
 
 CONTRACT_COLUMNS = ("id", "car_code", "status", "driver_name", "daily_rent", "deposit",
