@@ -384,6 +384,14 @@ def create_app(config=None):
         days = days if days in (180, 365, 3650) else 180
         return jsonify(cached(f"repairs:{days}", lambda: finance.repairs(engine, days)))
 
+    @app.get("/api/v4/rent/weekly")
+    def rent_weekly():
+        api_owner()
+        try:
+            return jsonify(rent.weekly_payments(engine, request.args.get("offset", "0")))
+        except (ValueError, TypeError) as e:
+            return jsonify(ok=False, message=str(e)), 400
+
     @app.get("/api/v4/rent")
     def rent_view():
         api_owner()
