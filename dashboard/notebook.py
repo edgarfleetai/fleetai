@@ -98,7 +98,7 @@ def parse(body, codes):
                        for segment in boundaries)
             # If a trailing code is part of a grouped thousands price,
             # the preceding segment ends in a short standalone number.
-            safe = safe and not any(re.search(r"(?<!\d)\d{1,3}$", segment) for segment in boundaries)
+            safe = safe and not any(re.search(r"(?<!\d)\d{1,3}$", segment) and not re.search(r"\d{1,3}(?:[ \u00a0\u202f]\d{3})+$", segment) and len(money_parts(segment)) < 2 for segment in boundaries)
         else:
             safe = False
         pieces = []
