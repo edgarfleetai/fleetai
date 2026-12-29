@@ -349,6 +349,19 @@ def _repair_amount_fallback(
     return parts
 
 def parse_message(message):
+    # Persist the funding rule in the operation itself so a future rebuild
+    # does not depend on the current preparation period.
+    raw = (message or "").strip()
+    if raw.endswith(" [PREPARATION_INVESTOR]"):
+        data = _parse_message(raw[:-len(" [PREPARATION_INVESTOR]")])
+        if data.get("type") in ("repair", "service", "expense"):
+            data["share_type"] = "investor_only"
+        data["raw"] = raw
+        return data
+    return _parse_message(raw)
+
+
+def _parse_message(message):
     raw = (message or "").strip()
     text = raw.lower().replace(",", " ").replace(".", " ")
 

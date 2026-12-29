@@ -668,6 +668,31 @@ def create_app(config=None):
         audit("income_allocation", f"Распределение #{op_id}: {old_mode} → {mode}; основание: {reason}", car=code, op_ids=[op_id])
         return jsonify(ok=True, message="Распределение изменено; баланс водителя не затронут")
 
+    @app.get("/api/v4/preparation/<code>")
+    def preparation_view(code):
+        api_owner()
+        from . import preparation
+        try:
+            return jsonify(ok=True, **preparation.get(engine, code))
+        except ValueError as e:
+            return jsonify(ok=False, message=str(e)), 400
+
+    @app.post("/api/v4/preparation/<code>")
+    def preparation_change(code):
+        write_guard()
+        from . import preparation
+        from fleetai import db as fleet_db
+        body = (request.get_json(silent=True) or {}).get("data") or {}
+        try:
+            if not isinstance(body.get("enabled"), bool):
+                raise ValueError("Укажите режим подготовки")
+            info = preparation.set_period(fleet_db.engine, code, body["enabled"], body.get("end"))
+            audit("preparation", "Подготовка за счёт инвестора до " + info["end"] if info["active"] else "Подготовка завершена", car=code)
+            clear_cache()
+            return jsonify(ok=True, **info)
+        except (ValueError, TypeError) as e:
+            return jsonify(ok=False, message=str(e)), 400
+
     @app.get("/api/v4/vehicle-status/<code>")
     def vehicle_status_history(code):
         api_owner()
