@@ -27,6 +27,17 @@ def _iso(v):
     return str(v or "")
 
 
+def advance_status(wallet, daily, weekly):
+    """Coverage of the next seven days from the remaining rental wallet,
+    independent of calendar-week receipts. Values are whole rubles."""
+    target = int(weekly or 0) or int(daily or 0)*7
+    if target <= 0:
+        return {"status": "unknown", "target": 0, "missing": 0}
+    balance = int(wallet or 0)
+    return {"status": "paid" if balance >= target else "partial" if balance > 0 else "unpaid",
+            "target": target*KOP, "missing": max(target-balance,0)*KOP}
+
+
 def rent_overview(engine):
     out = []
     with Session(engine) as s:
@@ -53,6 +64,7 @@ def rent_overview(engine):
                 "weekly_payment": int(car.weekly_payment or 0) * KOP,
                 "deposit": int(car.driver_deposit or 0) * KOP,
                 "wallet": int(wallet) * KOP,
+                "advance": advance_status(wallet, effective_daily_rent(car), car.weekly_payment),
                 "amount_due": int(calc.get("amount_due") or 0) * KOP,
                 "overdue_total": int(calc.get("overdue_total") or 0) * KOP,
                 "overdue_days": int(calc.get("overdue_days") or 0),
