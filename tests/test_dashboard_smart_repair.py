@@ -22,3 +22,17 @@ class SmartRepairTests(unittest.TestCase):
         self.assertIsNone(smart_repairs("404 заказ-наряд: масло=2500",self.codes))
         self.assertIsNone(smart_repairs("404 получил 13000",self.codes))
         self.assertIsNone(smart_repairs("404 ремонт колодок 2500 / 550 мойка 500",self.codes))
+
+    def test_preparation_fuel_parts_registration(self):
+        rows = smart_repairs("256 заправка 1500 колодки 1800 госпошлина 3000",self.codes)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0][1]["amount"],6300)
+        self.assertEqual(rows[0][1]["parts"],[
+            {"name":"заправка","amount":1500},
+            {"name":"колодки","amount":1800},
+            {"name":"госпошлина","amount":3000},
+        ])
+
+    def test_standalone_preparation_expenses(self):
+        for raw in ("256 заправка 1500","256 госпошлина 3000"):
+            self.assertEqual(len(smart_repairs(raw,self.codes)),1)
