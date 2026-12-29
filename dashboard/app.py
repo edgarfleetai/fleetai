@@ -593,8 +593,51 @@ def create_app(config=None):
                 if len(body) > 40000:
                     raise ValueError("Заметка слишком длинная")
                 return jsonify(ok=True, entries=notebook.analyze(engine, body))
+            if what == "post":
+                entry, existing = notebook.get_entry(engine, day, str(data.get("entry_key") or ""))
+                if existing:
+                    if existing.startswith("Записано. Операция #"):
+                        return jsonify(ok=True, detail=existing)
+                    raise ValueError("Запись ранее проверена вручную. Сначала сверите её с журналом.")
+                message = str(data.get("message") or "")[:ops.MAX_LEN]
+                items = ops.parse_all(message, engine)
+                if data.get("fingerprint") != ops.fingerprint(message) or len(items) != 1 or items[0]["problem"]:
+                    raise ValueError("Повторите проверку команды")
+                item = items[0]
+                if item["car"] != entry["car"]:
+                    raise ValueError("Машина не совпадает с заметкой")
+                if entry["kind"] == "income" and (item["type"] != "income" or item["amount"] != entry["amount"]*100):
+                    raise ValueError("Поступление не совпадает с заметкой")
+                if entry["kind"] == "expense" and (item["type"] != "repair" or [p["name"] for p in item["parts"]] != [p["name"] for p in entry["parts"]]):
+                    raise ValueError("Позиции расхода не совпадают с заметкой")
+                key = "nb:" + day + ":" + entry["key"]
+                allocation = data.get("allocation") or {}
+                if entry["kind"] == "expense":
+                    allocation = dict(allocation, actual_cost=str(entry["amount"]))
+                with notebook.posting(fleet_db.engine, day, entry["key"]):
+                    if item["type"] == "income" and item["driver"] and data.get("driver_payment"):
+                        status, result = actions.run(app, "topup", {
+                            "car_code": item["car"], "amount": item["amount"]//100,
+                            "payment_method": data.get("payment_method") or "cash",
+                            "comment": item["raw"], "allocation": allocation.get("mode","shared"),
+                            "allocation_reason": allocation.get("reason","")
+                        }, key, views=app.config.get("ACTION_VIEWS"))
+                        message_out = result.get("message","")
+                    else:
+                        ok, results = ops.commit(message, key, engine, save=ops_save, allocations=[allocation])
+                        message_out = " · ".join(r.get("message","") for r in results)
+                detail = notebook.read(engine, day)["marks"].get(entry["key"])
+                if detail and detail.startswith("Записано. Операция #"):
+                    clear_cache()
+                    audit("notebook_post", detail, car=item["car"])
+                    return jsonify(ok=True, detail=detail)
+                return jsonify(ok=False, message=message_out or "Операция не подтверждена журналом"), 409
             if what == "mark":
-                notebook.mark(fleet_db.engine, day, str(data.get("entry_key") or ""), data.get("detail") or "Проверено владельцем")
+                entry_key = str(data.get("entry_key") or "")
+                entry = next((e for e in notebook.analyze(engine, notebook.read(engine, day)["body"]) if e["key"] == entry_key), None)
+                if not entry or entry["kind"] in ("income","expense"):
+                    raise ValueError("Финансовую запись необходимо сохранить через проверку")
+                notebook.mark(fleet_db.engine, day, entry_key, "Проверено вручную")
                 return jsonify(ok=True)
             return jsonify(ok=False, message="Неизвестное действие"), 400
         except (ValueError, TypeError) as e:

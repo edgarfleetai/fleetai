@@ -2887,6 +2887,8 @@ def save_operation(data):
     
         if data.get("actual_cost") is not None and data["type"] in ("repair", "service", "expense"):
             session.execute(costs.insert().values(operation_id=op.id, actual_cost=validate(data["actual_cost"]), updated_at=datetime.now(), reason="Согласованная цена услуги"))
+        from dashboard.notebook import record_operation
+        record_operation(session, op.id)
         session.commit()
         op_id = op.id
     
@@ -7384,6 +7386,8 @@ def api_driver_wallet_topup():
             income_type=f"Пополнение водителя · {method_label}",
         ))
 
+        from dashboard.notebook import record_operation
+        record_operation(session, op.id)
         session.commit()
 
         wallet_total = (
