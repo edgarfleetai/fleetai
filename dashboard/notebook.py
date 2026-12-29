@@ -62,7 +62,7 @@ def money_parts(raw):
     """Extract whole-ruble prices; exclude explicit quantities and mileage."""
     result = []
     previous = 0
-    for m in re.finditer(r"(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})(?![\d.,])", raw):
+    for m in re.finditer(r"(?<!\d)(?<!\d[.,])(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})(?!\d|[.,]\d)", raw):
         before = raw[previous:m.start()].strip(" ,;:-")
         after = raw[m.end():]
         previous = m.end()
@@ -88,13 +88,26 @@ def parse(body, codes):
         # Inline codes can also be prices: flag the split for human review.
         matches = list(re.finditer(r"(?<!\S)(\d{3})(?=\s+\S|$)", line))
         starts = [m for m in matches if m.group(1) in known and (m.start() == 0 or re.match(r"\s+[А-Яа-яЁё]", line[m.end():]))]
+        # A code after a complete priced item is a plausible new vehicle.
+        # A code immediately after a label could itself be the price:
+        # keep the entire line in review in that case.
+        if len(starts)>1 and starts[0].start()==0:
+            boundaries = [line[starts[i].end():starts[i+1].start()].strip()
+                          for i in range(len(starts)-1)]
+            safe = all(money_parts(segment) and re.search(r"\d\s*(?:₽|руб\.?|р\.?)?[\s,;]*$", segment, re.I)
+                       for segment in boundaries)
+            # If a trailing code is part of a grouped thousands price,
+            # the preceding segment ends in a short standalone number.
+            safe = safe and not any(re.search(r"(?<!\d)\d{1,3}$", segment) for segment in boundaries)
+        else:
+            safe = False
         pieces = []
         if starts:
             if starts[0].start():
                 pieces.append((context, line[:starts[0].start()].strip(), True))
             for n,m in enumerate(starts):
                 end = starts[n+1].start() if n+1 < len(starts) else len(line)
-                pieces.append((m.group(1), line[m.end():end].strip(), len(starts)>1 or m.start()>0))
+                pieces.append((m.group(1), line[m.end():end].strip(), (len(starts)>1 and not safe) or (m.start()>0 and not safe)))
             context = starts[-1].group(1)
         else:
             unknown = re.match(r"^(\d{3})\s+", line)
@@ -116,7 +129,7 @@ def parse(body, codes):
                 kind = "review"
             elif code and re.search(r"получил|оплата аренды|заплатил|внес|внёс|частично",low) and len(amounts)==1:
                 kind = "income"
-            elif code and re.search(r"ремонт|работ|замен|масл|фильтр|колод|стойк|подшип|термостат|шины|генератор|сайлент|наконечник|материал|купил",low) and amounts:
+            elif code and re.search(r"ремонт|работ|замен|масл|фильтр|колод|стойк|подшип|термостат|шин|генератор|сайлент|наконечник|материал|купил|диск|свеч|катушк|привод|шрус|рычаг|амортизатор|пружин|прокладк|ремень|ролик|насос|радиатор|ступиц|сцеплен|аккумулятор|подушк|глушител|стартер|пыльник|антифриз",low) and amounts:
                 kind = "expense"
             amount = sum(amounts) if kind == "expense" else amounts[0] if kind == "income" else None
             if ambiguous:
