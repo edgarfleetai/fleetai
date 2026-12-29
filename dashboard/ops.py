@@ -46,13 +46,46 @@ def _known_codes(engine):
         return {str(r[0]).strip(): (r[1] or "").strip() for r in conn.execute(text("SELECT code, driver FROM cars"))}
 
 
+def smart_repairs(message, codes):
+    """Use the notebook's itemization for plain repair text.
+    Keep explicit legacy commands intact; never silently drop a fragment."""
+    from .notebook import parse
+    import re
+    if "/" in message or re.search(r"заказ-наряд:|со склада|из склада|\b[ Ii][+-]\d", message, re.I):
+        return None
+    if re.search(r"инвестор|простой|пробег|залог|депозит|штраф|вложил|выплат|страхов|плат[её]ж", message, re.I):
+        return None
+    rows = parse(message, codes)
+    if not rows or not any(r["kind"] == "expense" or r["ambiguous"] for r in rows):
+        return None
+    if len(rows)>MAX_PARTS or any(r["kind"] != "expense" for r in rows):
+        if len(rows)>1 or any(r["ambiguous"] for r in rows):
+            raise ValueError("Уточните текст: отделите автомобили переносом строки или /; есть неоднозначные или неоплаченные позиции")
+        return None
+    result = []
+    for row in rows:
+        parts = row["parts"]
+        if not parts or len(parts)>30 or any(not p["name"] or len(p["name"])>120 or re.search(r"[;=/\r\n]",p["name"]) for p in parts):
+            raise ValueError("Уточните названия и суммы позиций ремонта")
+        command = row["car"]+" заказ-наряд: "+"; ".join(p["name"]+"="+str(p["amount"]) for p in parts)
+        result.append((command, row))
+    if len(" / ".join(c for c,_ in result)) > MAX_LEN:
+        raise ValueError("Слишком длинная запись. Разделите её на несколько команд")
+    return result
+
+
 def parse_all(message, engine):
     """Parse like /api/add: '/'-separated parts inherit the first car code."""
     codes = _known_codes(engine)
     from .preparation import active_codes
     preparing = active_codes(engine)
     items, first_code = [], None
-    for part in _split(message):
+    try:
+        smart = smart_repairs(message, codes)
+    except ValueError as error:
+        return [{"raw": message, "car": "", "type": "unknown", "label": "Уточнить", "category": "", "amount": 0, "parts": [], "problem": str(error), "_parsed": {}, "driver": "", "investor": ""}]
+    source = smart if smart is not None else [(part, None) for part in _split(message)]
+    for part, draft in source:
         p = parse_message(part)
         if p.get("car_code"):
             first_code = p["car_code"]
@@ -80,7 +113,7 @@ def parse_all(message, engine):
             "mileage": p.get("mileage"), "investor": p.get("investor_name") or "",
             "parts": [{"name": x.get("part") or x.get("name") or "", "price": int(x.get("price") or x.get("part_price") or 0) * 100}
                       for x in (p.get("parts") or []) if isinstance(x, dict)],
-            "problem": problem, "preparation": preparation, "_parsed": p,
+            "problem": problem, "preparation": preparation, "smart": bool(draft), "source_parts": draft["parts"] if draft else [], "_parsed": p,
             # Income on a car with a driver is usually the driver's payment: the
             # dashboard offers to post it as a wallet top-up (cabinet + income).
             "driver": codes.get(code, "") if p.get("type") == "income" and not problem else "",
