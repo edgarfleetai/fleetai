@@ -49,6 +49,8 @@ def _known_codes(engine):
 def parse_all(message, engine):
     """Parse like /api/add: '/'-separated parts inherit the first car code."""
     codes = _known_codes(engine)
+    from .preparation import active_codes
+    preparing = active_codes(engine)
     items, first_code = [], None
     for part in _split(message):
         p = parse_message(part)
@@ -66,6 +68,9 @@ def parse_all(message, engine):
             problem = f"Машины {code} больше нет: она ездит как {RETIRED_CODES[code]}"
         elif code not in codes:
             problem = f"Машины {code} нет в базе"
+        preparation = code in preparing and p.get("type") in ("repair", "service")
+        if preparation:
+            p["share_type"] = "investor_only"
         amount = int(p.get("income") or p.get("total") or p.get("total_cost") or 0)
         items.append({
             "raw": part, "car": code, "type": p.get("type"),
@@ -75,7 +80,7 @@ def parse_all(message, engine):
             "mileage": p.get("mileage"), "investor": p.get("investor_name") or "",
             "parts": [{"name": x.get("part") or x.get("name") or "", "price": int(x.get("price") or x.get("part_price") or 0) * 100}
                       for x in (p.get("parts") or []) if isinstance(x, dict)],
-            "problem": problem, "_parsed": p,
+            "problem": problem, "preparation": preparation, "_parsed": p,
             # Income on a car with a driver is usually the driver's payment: the
             # dashboard offers to post it as a wallet top-up (cabinet + income).
             "driver": codes.get(code, "") if p.get("type") == "income" and not problem else "",
@@ -116,6 +121,15 @@ def commit(message, key, engine, save=None, allocations=None):
             a = allocations[n] if n < len(allocations) else {}
             if i['type'] in ('repair', 'service', 'expense') and a.get('actual_cost') not in (None, ''):
                 i['_parsed']['actual_cost'] = validate(a['actual_cost'])
+            if i.get("preparation"):
+                choice = a.get("preparation_funding", "investor_only")
+                if choice not in ("shared", "investor_only"):
+                    raise ValueError("Неверное распределение расхода")
+                i["_parsed"]["share_type"] = choice
+                if choice == "investor_only" and not i["_parsed"]["raw"].endswith(" [PREPARATION_INVESTOR]"):
+                    i["_parsed"]["raw"] += " [PREPARATION_INVESTOR]"
+            elif a.get("preparation_funding") == "investor_only":
+                raise ValueError("Режим подготовки изменился — повторите проверку")
             if i['type'] == 'income':
                 i['_parsed']['raw'] = tagged(i['_parsed']['raw'], a.get('mode', 'shared'), a.get('reason', ''))
     except (ValueError, TypeError, AttributeError) as e:
