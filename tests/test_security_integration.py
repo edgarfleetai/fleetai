@@ -222,7 +222,13 @@ def test_legacy_rent_and_period_read_handlers_are_unchanged():
             else:
                 signatures[node.name] = ast.dump(node, include_attributes=False)
         return signatures
-    assert functions(old, allow_assignment_transaction=True) == functions(new)
+    # The downtime guard intentionally changes only the accrual function.
+    # Its financial behavior is covered by the dedicated downtime regression
+    # test; all legacy read calculations and payloads stay AST-identical.
+    before, after = functions(old, allow_assignment_transaction=True), functions(new)
+    before.pop('_sync_daily_rent')
+    after.pop('_sync_daily_rent')
+    assert before == after
     assert len(functions(old)) == len(names)
 
 

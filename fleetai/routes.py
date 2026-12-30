@@ -4021,6 +4021,48 @@ def reconcile_downtime_for_car(session, car_code, commit=False):
     car = find_car(session, code)
     changed = False
 
+    # Dashboard status events are authoritative when newer than the old
+    # command journal. Never close a newer pause using an old downtime_end.
+    from sqlalchemy import inspect
+    if inspect(session.connection()).has_table("dashboard_vehicle_status"):
+        event = session.execute(sql_text(
+            "SELECT recorded_at, effective_date, new_status, paused FROM dashboard_vehicle_status "
+            "WHERE car_code=:code ORDER BY id DESC LIMIT 1"), {"code":code}).mappings().first()
+        if event:
+            recorded = event["recorded_at"]
+            if isinstance(recorded, str):
+                recorded = datetime.fromisoformat(recorded)
+            latest = relevant_operations[-1] if relevant_operations else None
+            if latest is None or latest.date is None or recorded >= latest.date:
+                active = session.query(Downtime).filter(
+                    func.trim(Downtime.car_code)==code, Downtime.end_date.is_(None)
+                ).order_by(Downtime.id.desc()).first()
+                if event["paused"]:
+                    effective = datetime.fromisoformat(event["effective_date"])
+                    # A stale reconciliation may have closed the actual dashboard
+                    # pause. Restore that row rather than duplicating history.
+                    owned = session.query(Downtime).filter(
+                        func.trim(Downtime.car_code)==code,
+                        Downtime.comment.like("[DASHBOARD_STATUS]%")
+                    ).order_by(Downtime.id.desc()).first()
+                    if owned and owned.start_date and owned.start_date.date() == effective.date():
+                        owned.end_date = None
+                        owned.active = 1
+                        active = owned
+                    if active is None:
+                        active = Downtime(car_code=code,
+                            start_date=datetime.fromisoformat(event["effective_date"]),
+                            reason=event["new_status"], comment="[DASHBOARD_STATUS] restored",
+                            active=1, days=0)
+                        session.add(active)
+                    else:
+                        active.active = 1
+                if car:
+                    car.status = event["new_status"]
+                if commit:
+                    session.commit()
+                return active if event["paused"] else None
+
     if not relevant_operations:
         # Если операций нет, используем таблицу Downtime как запасной источник.
         active_row = (
@@ -9609,6 +9651,15 @@ def _sync_daily_rent(session, car, *, commit=True):
     if not daily or not (car.driver or "").strip():
         return {"charged": 0, "skipped_downtime": 0}
 
+    # Reconcile the current pause before computing daily charges.
+    # Only reconcile when a dashboard event exists. Preserve legacy accrual
+    # behavior for cars without dashboard status history.
+    from sqlalchemy import inspect
+    if inspect(session.connection()).has_table("dashboard_vehicle_status") and session.execute(sql_text(
+        "SELECT 1 FROM dashboard_vehicle_status WHERE car_code=:code LIMIT 1"), {"code":code}).first():
+        reconcile_downtime_for_car(session, code, commit=False)
+        session.flush()
+
     rows = (
         session.query(DriverWalletTransaction)
         .filter(
@@ -9659,6 +9710,30 @@ def _sync_daily_rent(session, car, *, commit=True):
     if start is None:
         start = today
 
+    # Reverse only identifiable daily charges during recorded downtime,
+    # within the current wallet epoch and for the current driver. A manual
+    # balance reset may already have accounted for earlier charges.
+    wallet_rows = session.query(DriverWalletTransaction).filter(
+        func.trim(DriverWalletTransaction.car_code)==code).all()
+    reset_id = max((r.id for r in wallet_rows if
+        (r.comment or "").startswith("V7_START:") or
+        r.transaction_type=="driver_change_balance" or r.source=="balance_set"), default=0)
+    reversals = {r.comment for r in wallet_rows if r.transaction_type=="correction"}
+    for row in rows:
+        marker = "STATUS_RENT_REVERSAL:" + str(row.id)
+        if row.id <= reset_id or row.amount >= 0 or row.driver_name != car.driver or marker in reversals:
+            continue
+        if not (row.comment or "").startswith("DAILY_RENT:"):
+            continue
+        try:
+            billed = datetime.strptime(row.comment.split(":",1)[1], "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if start < billed <= today and overlap_downtime_days(session, code, billed, billed+timedelta(days=1)):
+            session.add(DriverWalletTransaction(car_code=car.code, driver_name=car.driver,
+                amount=-row.amount, transaction_type="correction", source="dashboard",
+                comment=marker, date=moscow_now().replace(tzinfo=None)))
+            reversals.add(marker)
     charged = 0
     skipped_downtime = 0
     day = start + timedelta(days=1)
