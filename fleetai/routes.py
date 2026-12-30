@@ -4038,6 +4038,17 @@ def reconcile_downtime_for_car(session, car_code, commit=False):
                     func.trim(Downtime.car_code)==code, Downtime.end_date.is_(None)
                 ).order_by(Downtime.id.desc()).first()
                 if event["paused"]:
+                    effective = datetime.fromisoformat(event["effective_date"])
+                    # A stale reconciliation may have closed the actual dashboard
+                    # pause. Restore that row rather than duplicating history.
+                    owned = session.query(Downtime).filter(
+                        func.trim(Downtime.car_code)==code,
+                        Downtime.comment.like("[DASHBOARD_STATUS]%")
+                    ).order_by(Downtime.id.desc()).first()
+                    if owned and owned.start_date and owned.start_date.date() == effective.date():
+                        owned.end_date = None
+                        owned.active = 1
+                        active = owned
                     if active is None:
                         active = Downtime(car_code=code,
                             start_date=datetime.fromisoformat(event["effective_date"]),
@@ -9641,8 +9652,13 @@ def _sync_daily_rent(session, car, *, commit=True):
         return {"charged": 0, "skipped_downtime": 0}
 
     # Reconcile the current pause before computing daily charges.
-    reconcile_downtime_for_car(session, code, commit=False)
-    session.flush()
+    # Only reconcile when a dashboard event exists. Preserve legacy accrual
+    # behavior for cars without dashboard status history.
+    from sqlalchemy import inspect
+    if inspect(session.connection()).has_table("dashboard_vehicle_status") and session.execute(sql_text(
+        "SELECT 1 FROM dashboard_vehicle_status WHERE car_code=:code LIMIT 1"), {"code":code}).first():
+        reconcile_downtime_for_car(session, code, commit=False)
+        session.flush()
 
     rows = (
         session.query(DriverWalletTransaction)
