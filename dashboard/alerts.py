@@ -212,6 +212,14 @@ def register(app, read_engine, write_engine, *, enabled, api_owner, write_guard,
         report=load_summary()
         return jsonify(ok=True,alerts=report["alerts"],generated_at=report["generated_at"],sources=report["sources"])
 
+    @app.get("/api/v4/alerts/settings")
+    def owner_alert_settings():
+        api_owner()
+        if not enabled:
+            abort(503)
+        with Session(read_engine) as s:
+            return jsonify(ok=True, settings=settings(s))
+
     @app.post("/api/v4/alerts/settings")
     def save_settings():
         need_write()

@@ -19,7 +19,7 @@ Storage is initialized through the existing dedicated write engine; the reportin
 ## Owner phone notifications
 
 The owner can install FleetAI as a Home Screen web app (owner manifest ID `/`,
-distinct from the driver's `/d`), sign in, and open **Уведомления → Уведомления
+distinct from the driver's `/d`), sign in, and open **Настройки → Уведомления
 на телефон → Включить на телефоне**. Permission must be given on that device.
 **Отправить тест** sends a generic test to that device; acceptance by the push
 service is not proof of actual delivery until the phone shows it. The owner

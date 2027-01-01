@@ -482,25 +482,43 @@ const ALERT_SEV={critical:"Срочно",warning:"Внимание",info:"Инф
 const ALERT_DEADLINES={repair:"Плановый конец ремонта",insurance:"ОСАГО / КАСКО",inspection:"ТО / диагностическая карта",license:"Разрешение / документ",other:"Другое"};
 const ALERT_PREFS={balance:"Баланс и аренда в сводке",repairs:"Ремонты и ТО в сводке",fleet:"Контроль парка в сводке",driver_balance:"Водителям: низкий баланс",driver_service:"Водителям: плановое ТО",driver_payment:"Водителям: подтверждение пополнения"};
 VIEWS.alerts=async function(){
-  $("#page").innerHTML='<section class="panel glass"><header><h2>Уведомления</h2></header><div class="pbody">Загрузка…</div></section>';
-  let r;try{r=await getJSON("/api/v4/alerts");}catch(e){$("#page").innerHTML='<section class="panel glass"><header><h2>Уведомления</h2></header><div class="pbody">Не удалось загрузить. Повторите позже.</div></section>';return;}
+  $("#page").innerHTML='<section class="panel glass"><header><h2>Уведомления</h2></header><div class="pbody"><a class="btn" href="#settings">Настроить уведомления</a><p>Загрузка…</p></div></section>';
+  let r;try{r=await getJSON("/api/v4/alerts");}catch(e){if(location.hash==="#alerts")$("#page").innerHTML='<section class="panel glass"><header><h2>Уведомления</h2></header><div class="pbody"><a class="btn" href="#settings">Настроить уведомления</a><p>Не удалось загрузить. Повторите позже.</p></div></section>';return;}
   if(location.hash!=="#alerts")return;
   const list=r.alerts||[];
   $("#page").innerHTML=`<section class="panel glass"><header><h2>Уведомления парка</h2><span>${list.length} · ${list.filter(a=>a.severity==="critical").length} срочно</span></header>
-  <div class="pbody"><small style="color:var(--muted)">Только действия и исключения. Балансы и статусы отображаются из действующего учёта. Ничего не списывается автоматически.</small>
+  <div class="pbody"><a class="btn" href="#settings" style="margin-bottom:8px">Настроить уведомления</a><br><small style="color:var(--muted)">Только действия и исключения. Балансы и статусы отображаются из действующего учёта. Ничего не списывается автоматически.</small>
   ${!r.sources?.service||!r.sources?.gps?`<div class="note warn">Не все данные доступны: ${!r.sources?.service?"ТО ":""}${!r.sources?.gps?"GPS":""}. Не делаем выводы о конкретной машине без подтверждения.</div>`:""}</div><div class="list">
   ${list.length?list.map(a=>`<div class="row" style="gap:10px;flex-wrap:wrap"><div class="t"><div><b>${esc(a.car||"Парк")}</b> · <span class="tag ${a.severity==="critical"?"t-bad":a.severity==="warning"?"t-warn":"t-mute"}">${esc(ALERT_SEV[a.severity]||a.severity)}</span> · ${esc(a.title)}</div><div>${esc(ALERT_GROUPS[a.group]||"")} · ${esc(a.detail||"")}</div></div><a class="btn" href="${esc(a.href)}">Открыть</a></div>`).join(""):'<div class="pbody">Нет подтверждённых проблем по доступным данным.</div>'}</div></section>
-  <section class="panel glass" id="ownerPush"><header><h2>Уведомления на телефон</h2></header><div class="pbody"><p data-push-status>Проверка устройства…</p><p class="note">Утренняя сводка и срочные события. На iPhone откройте ярлык диспетчерской с экрана «Домой».</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn lime" data-push-enable disabled>Включить на телефоне</button><button class="btn" data-push-test disabled>Отправить тест</button><button class="btn" data-push-disable disabled>Отключить на этом устройстве</button><button class="btn" data-push-all>Отключить все устройства</button></div><small>Выход из аккаунта отключит push на этом устройстве. Истечение обычной сессии не мешает получению уведомлений; для просмотра данных требуется вход.</small></div></section>
   <section class="panel glass"><header><h2>Сроки ремонта и документов</h2></header><div class="pbody"><p class="note">Укажи реальную дату истечения или плановый срок. Неизвестные даты не придумываются.</p>
   <form id="alertDeadline" style="display:grid;gap:8px;max-width:480px"><label>Машина <select name="car" required><option value="">Выбрать</option>${(r.cars||[]).map(c=>`<option value="${esc(c.code)}">${esc(c.code)}</option>`).join("")}</select></label><label>Тип <select name="kind">${Object.entries(ALERT_DEADLINES).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></label><label>Название (например, ОСАГО) <input name="label" maxlength="120"></label><label>Срок <input name="due_date" type="date" required></label><button class="btn lime">Сохранить срок</button></form></div>
-  <div class="list">${(r.deadlines||[]).map(d=>`<div class="row"><div class="t"><div><b>${esc(d.car)}</b> · ${esc(ALERT_DEADLINES[d.kind]||d.kind)} · ${esc(d.label||"")}</div><div>${esc(d.due_date)}</div></div><button class="btn" data-alert-remove="${d.id}">Удалить срок</button></div>`).join("")}</div></section>
-  <section class="panel glass"><header><h2>Настройки уведомлений</h2></header><div class="pbody"><form id="alertPrefs" style="display:grid;gap:10px">${Object.entries(ALERT_PREFS).map(([k,label])=>`<label><input type="checkbox" name="${k}" ${r.settings?.[k]?"checked":""}> ${label}</label>`).join("")}<button class="btn lime">Сохранить настройки</button></form></div></section>`;
+  <div class="list">${(r.deadlines||[]).map(d=>`<div class="row"><div class="t"><div><b>${esc(d.car)}</b> · ${esc(ALERT_DEADLINES[d.kind]||d.kind)} · ${esc(d.label||"")}</div><div>${esc(d.due_date)}</div></div><button class="btn" data-alert-remove="${d.id}">Удалить срок</button></div>`).join("")}</div></section>`;
   async function post(url,data){const res=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"X-CSRF":CSRF,"Content-Type":"application/json"},body:JSON.stringify({data})});const j=await res.json().catch(()=>({}));if(!res.ok||!j.ok)throw Error(j.message||"Не удалось сохранить");return j;}
-  if(window.fleetOwnerPush)window.fleetOwnerPush($("#ownerPush"),CSRF).catch(e=>toast(e.message));
   const bind=(sel,fn)=>{$(sel).onsubmit=async e=>{e.preventDefault();const btn=e.target.querySelector("button");btn.disabled=true;try{await fn(e.target);await VIEWS.alerts();}catch(e){toast(e.message);btn.disabled=false;}};};
-  bind("#alertPrefs",f=>post("/api/v4/alerts/settings",Object.fromEntries(Object.keys(ALERT_PREFS).map(k=>[k,f.elements[k].checked]))));
   bind("#alertDeadline",f=>post("/api/v4/alerts/deadlines",Object.fromEntries(new FormData(f))));
   document.querySelectorAll("[data-alert-remove]").forEach(b=>b.onclick=async()=>{if(!confirm("Удалить только напоминание о сроке?"))return;try{await post("/api/v4/alerts/deadlines/"+b.dataset.alertRemove+"/delete",{});await VIEWS.alerts();}catch(e){toast(e.message);}});
+};
+
+VIEWS.settings=async function(){
+  $("#page").innerHTML=`<div class="phead"><h1><span>Настройки</span></h1><a class="btn" href="#alerts">Все уведомления</a></div>
+  <section class="panel glass" id="ownerPush"><header><h2>Уведомления на телефон</h2></header><div class="pbody"><p data-push-status>Проверка устройства…</p><p class="note">Утренняя сводка и срочные события. На iPhone откройте ярлык диспетчерской с экрана «Домой».</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn lime" data-push-enable disabled>Включить на телефоне</button><button class="btn" data-push-test disabled>Отправить тест</button><button class="btn" data-push-disable disabled>Отключить на этом устройстве</button><button class="btn" data-push-all>Отключить все устройства</button></div><small>Выход из аккаунта отключит push на этом устройстве. Истечение обычной сессии не мешает получению уведомлений; для просмотра данных требуется вход.</small></div></section>
+  <section class="panel glass"><header><h2>Какие уведомления получать</h2></header><div class="pbody" id="alertPrefsBody">Загрузка настроек…</div></section>
+  <section class="panel glass"><header><h2>Другие настройки</h2></header><div class="pbody"><small style="color:var(--muted)">Пользователи и роли, шаблоны и интеграции пока в разработке.</small></div></section>`;
+  if(window.fleetOwnerPush)window.fleetOwnerPush($("#ownerPush"),CSRF).catch(e=>toast(e.message));
+  const body=$("#alertPrefsBody");
+  try{
+    const r=await getJSON("/api/v4/alerts/settings");
+    if(!body.isConnected)return;
+    body.innerHTML=`<form id="alertPrefs" style="display:grid;gap:10px">${Object.entries(ALERT_PREFS).map(([k,label])=>`<label><input type="checkbox" name="${k}" ${r.settings?.[k]?"checked":""}> ${label}</label>`).join("")}<button class="btn lime">Сохранить настройки</button></form>`;
+    body.querySelector("form").onsubmit=async e=>{
+      e.preventDefault();const f=e.target,btn=f.querySelector("button");btn.disabled=true;
+      try{
+        const res=await fetch("/api/v4/alerts/settings",{method:"POST",credentials:"same-origin",headers:{"X-CSRF":CSRF,"Content-Type":"application/json"},body:JSON.stringify({data:Object.fromEntries(Object.keys(ALERT_PREFS).map(k=>[k,f.elements[k].checked]))})});
+        const j=await res.json().catch(()=>({}));if(!res.ok||!j.ok)throw Error(j.message||"Не удалось сохранить");
+        toast("Настройки сохранены");
+      }catch(e){toast(e.message);}finally{btn.disabled=false;}
+    };
+  }catch(e){if(body.isConnected)body.textContent="Не удалось загрузить настройки. Повторите позже.";}
 };
 
 const FINE_ST={draft:"Нужно проверить",open:"К оплате",reported:"Водитель сообщил об оплате",paid:"Оплачен",cancelled:"Отменён"};

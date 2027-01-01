@@ -29,9 +29,12 @@ def test_owner_center_scoped_read_token_and_settings(fin_dash):
     anon=app.test_client()
     assert anon.get("/api/v4/alerts",base_url=BASE).status_code==401
     assert anon.get("/api/integrations/alerts/v1/summary",base_url=BASE).status_code==403
+    assert anon.get("/api/v4/alerts/settings",base_url=BASE).status_code==401
+    assert owner.get("/api/v4/alerts/settings",base_url=BASE).json["settings"]==alerts.DEFAULTS
     h=csrf_headers(owner)
     assert owner.post("/api/v4/alerts/settings",base_url=BASE,json={"data":{"balance":False}}).status_code==403
     assert owner.post("/api/v4/alerts/settings",base_url=BASE,headers=h,json={"data":{"balance":False}}).status_code==200
+    assert owner.get("/api/v4/alerts/settings",base_url=BASE).json["settings"]["balance"] is False
     due=(datetime.now(alerts.MSK).date()+timedelta(days=3)).isoformat()
     body={"data":{"car":"621","kind":"insurance","label":"Synthetic OSAGO","due_date":due}}
     assert owner.post("/api/v4/alerts/deadlines",base_url=BASE,headers=h,json=body).status_code==200
