@@ -25,7 +25,7 @@ const signApi=async(path,body)=>{
 };
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async text=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))));
-function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;}
+function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
 signApi("signing-status").then(j=>{signingReady=j.ready;rules=j.rules;}).catch(()=>{});
 async function setChallenge(){
  resetSign();if(!signingReady)return;
@@ -47,6 +47,7 @@ $("sign-confirm").onclick=async()=>{
  if(epoch!==signEpoch)return;
  proof=j.receipt;$("sign-status").textContent="Подтверждение получено. Сохраните экземпляр и передайте владельцу лично. Это не запускает аренду.";
  $("download-signed").disabled=false;$("print").disabled=true;
+ $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover"}).toString();$("photoact-link").hidden=false;
  }catch(e){if(epoch===signEpoch){$("sign-status").textContent=e.message;$("sign-confirm").disabled=false;}}
 };
 $("download-signed").onclick=()=>{

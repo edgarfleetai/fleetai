@@ -2,6 +2,7 @@
 from flask import abort, request, send_file
 
 FILES = {
+    "local-photoact.js": ("local-photoact.js", "application/javascript"),
     "local-sign-owner.js": ("local-sign-owner.js", "application/javascript"),
     "local-contract.js": ("local-contract.js", "application/javascript"),
     "contract-template.txt": ("local-contract-template.txt", "text/plain"),
@@ -25,6 +26,11 @@ def register(app, static_dir):
     def local_contract_page():
         no_params()
         return send_file(static_dir / "local-contract.html", mimetype="text/html", max_age=0)
+
+    @app.get(PREFIX + "/photoact")
+    def local_photoact_page():
+        no_params()
+        return send_file(static_dir / "local-photoact.html", mimetype="text/html", max_age=0)
 
     @app.get(PREFIX + "/assets/<asset>")
     def local_contract_asset(asset):

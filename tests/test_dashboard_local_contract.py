@@ -10,6 +10,8 @@ def test_local_contract_is_get_only_and_has_isolated_csp(fin_dash):
     assert "form-action 'none'" in r.headers["Content-Security-Policy"]
     assert r.headers["Referrer-Policy"]=="no-referrer"
     assert r.headers["Cache-Control"]=="no-store"
+    assert c.get('/contract-local/photoact',base_url=BASE).status_code==200
+    assert c.post('/contract-local/photoact',base_url=BASE,json={}).status_code==405
     assert c.post('/contract-local',base_url=BASE,json={'synthetic':'not accepted'}).status_code==405
     assert c.get('/contract-local?unexpected=1',base_url=BASE).status_code==400
     assert c.get('/contract-local/assets/unknown',base_url=BASE).status_code==404
