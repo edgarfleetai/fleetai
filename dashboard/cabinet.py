@@ -175,8 +175,19 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
                     if not current_owner():
                         abort(401)
                     car = s.query(Car).filter(func.trim(Car.code) == preview.strip()).first()
-                    if car is None or not (car.driver or "").strip():
+                    if car is None:
                         abort(404)
+                    if not (car.driver or "").strip():
+                        # An unassigned car must never expose the previous driver's
+                        # wallet, contracts, fines, debts or notification identity.
+                        from fleetai.routes import effective_daily_rent
+                        daily = int(effective_daily_rent(car) or 0)
+                        return jsonify(ok=True, preview=True, demo=True, pay_ready=False,
+                                       push_ready=False, csrf="", car={"code": car.code.strip(),
+                                       "brand": car.brand or "", "model": car.model or "", "plate": car.plate or ""},
+                                       driver="Водитель не назначен", balance=0, daily_rent=daily*100,
+                                       days_left=None, rent_due=0, debts=[], transactions=[], contract=None,
+                                       fines=[], alerts=[], max_payment=MAX_PAYMENT*100)
                     return jsonify(ok=True, preview=True, pay_ready=False, csrf="", fines=fines.list_mine(s, car, fa._epoch(s, car.code)) if fines_enabled else [],
                                    alerts=alerts.driver_cards(s,car,alert_service(),datetime.now(alerts.MSK)) if alerts_enabled else [],
                                    **snapshot(s, car))
