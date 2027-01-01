@@ -92,7 +92,7 @@ function show(html){$("#app").innerHTML=html;}
 
 async function start(){
   const frag=new URLSearchParams(location.hash.slice(1)).get("token");
-  if(frag){
+  if(frag && PREVIEW===null){
     history.replaceState(null,"","/d");      // the one-time token never stays in the address bar
     show(`<div class="card center"><h2>Вход в кабинет</h2><p class="muted">Ссылка открывается один раз. После входа кабинет останется открытым на этом телефоне.</p><button class="btn lime wide" id="go">Войти в кабинет</button><p id="err" class="muted"></p></div>`);
     $("#go").onclick=async()=>{const b=$("#go");b.disabled=true;b.textContent="Вхожу…";
@@ -109,8 +109,9 @@ async function start(){
 
 async function load(){
   let r;
-  try{r=await fetch("/api/d/me"+(PREVIEW?"?code="+encodeURIComponent(PREVIEW):""),{credentials:"same-origin"});}
+  try{r=await fetch("/api/d/me"+(PREVIEW!==null?"?code="+encodeURIComponent(PREVIEW):""),{credentials:"same-origin"});}
   catch(_){return show(`<div class="card center"><h2>Нет связи</h2><p class="muted">Проверьте интернет.</p><button class="btn" onclick="load()">Повторить</button></div>`);}
+  if(r.status===401&&PREVIEW!==null)return show(`<div class="card center"><h2>Войдите как владелец</h2><p class="muted">Предпросмотр доступен только владельцу парка.</p><a class="btn" href="/login">Войти в диспетчерскую</a></div>`);
   if(r.status===401)return show(`<div class="card center"><h2>Нужна ссылка для входа</h2><p class="muted">Попросите у диспетчера ссылку в кабинет. Она откроется один раз, после этого кабинет будет открываться сам.</p></div>`);
   const j=await r.json().catch(()=>null);
   if(!r.ok||!j||!j.ok)return show(`<div class="card center"><h2>Не получилось открыть кабинет</h2><p class="muted">${esc(j&&j.message||"Попробуйте через минуту.")}</p><button class="btn" onclick="load()">Повторить</button></div>`);
@@ -122,16 +123,16 @@ function render(){
   $("#hsub").textContent=[c.code,[c.brand,c.model].filter(Boolean).join(" "),c.plate].filter(Boolean).join(" · ");
   const debt=Math.max(-m.balance,0)+m.debts.reduce((a,d)=>a+d.balance,0);
   let h="";
-  if(m.preview)h+=`<div class="note warn">Вы смотрите кабинет водителя ${esc(m.driver)} как владелец. Оплата здесь выключена.</div>`;
+  if(m.preview)h+=m.demo?`<div class="note warn"><b>Предпросмотр свободной машины.</b> Водитель не назначен. Баланс и история демонстрационные (пустые); платежи, расходы и уведомления отключены.</div>`:`<div class="note warn">Вы смотрите кабинет водителя ${esc(m.driver)} как владелец. Все действия отключены.</div>`;
   const pay=params.get("payment");
-  if(pay==="success")h+=`<div class="note ok">Банк принял оплату. Баланс обновится в течение нескольких минут.</div>`;
-  if(pay==="failed")h+=`<div class="note bad">Оплата не прошла. Деньги не списаны — попробуйте ещё раз.</div>`;
+  if(!m.preview&&pay==="success")h+=`<div class="note ok">Банк принял оплату. Баланс обновится в течение нескольких минут.</div>`;
+  if(!m.preview&&pay==="failed")h+=`<div class="note bad">Оплата не прошла. Деньги не списаны — попробуйте ещё раз.</div>`;
   h+=`<section class="card"><div class="lbl">Баланс</div><div class="big ${neg?"neg":""}">${rub(m.balance)}</div>
-    <div class="sub">${neg?`Долг ${rub(-m.balance)} — пополните баланс`:m.days_left?`Хватит примерно на ${days(m.days_left)}`:m.daily_rent?"Пополните баланс, чтобы аренда не ушла в долг":""}</div></section>`;
+    <div class="sub">${neg?`Долг ${rub(-m.balance)} — пополните баланс`:m.days_left?`Хватит примерно на ${days(m.days_left)}`:m.daily_rent?(m.demo?"Аренда не начисляется":"Пополните баланс, чтобы аренда не ушла в долг"):""}</div></section>`;
   h+=`<section class="card"><div class="row"><span class="muted">Водитель</span><span class="v">${esc(m.driver)}</span></div>
     ${m.daily_rent?`<div class="row"><span class="muted">Аренда в день</span><span class="v">${rub(m.daily_rent)}</span></div>`:""}
     ${m.debts.map(d=>`<div class="row"><span class="muted">${esc(d.reason)}</span><span class="v" style="color:var(--bad)">${rub(d.balance)}</span></div>`).join("")}
-    ${m.contract?`<div class="row"><span class="muted">Договор</span><span class="v"><a href="/api/d/contract.pdf" target="_blank" rel="noopener" style="color:inherit">подписан ${d2(m.contract.signed_at)} · PDF</a></span></div>`:""}</section>`;
+    ${m.contract?`<div class="row"><span class="muted">Договор</span><span class="v">${m.preview?`подписан ${d2(m.contract.signed_at)}`:`<a href="/api/d/contract.pdf" target="_blank" rel="noopener" style="color:inherit">подписан ${d2(m.contract.signed_at)} · PDF</a>`}</span></div>`:""}</section>`;
   if(m.alerts?.length)h+=`<section class="card"><h2>Напоминания</h2>${m.alerts.map(a=>`<div class="note warn"><b>${esc(a.title)}</b><br>${esc(a.detail)}</div>`).join("")}</section>`;
   h+=finesHtml(m);
   if(!m.preview){
@@ -143,9 +144,10 @@ function render(){
       <button class="btn lime wide" id="pay">Оплатить картой или СБП</button><div id="payErr" style="margin-top:10px"></div>`
       :`<p class="muted" style="margin:0">Оплата прямо из кабинета скоро появится. Пока платите, как обычно.</p>`}</section>`;
   }
+  if(m.preview)h+=`<section class="card"><h2>Пополнить баланс</h2><label class="lbl">Сумма, ₽</label><input class="inp" disabled placeholder="Сумма" style="margin:6px 0 12px"><button class="btn lime wide" disabled>Оплатить картой или СБП</button><p class="muted">Оплата недоступна в предпросмотре.</p></section><section class="card"><h2>Отправить расход</h2><input class="inp" disabled placeholder="Сумма, ₽"><input class="inp" disabled placeholder="На что потратили" style="margin-top:8px"><button class="btn lime wide" disabled style="margin-top:8px">Отправить на проверку</button><p class="muted">Отправка недоступна в предпросмотре.</p></section>`;
   if(!m.preview)h+=`<section class="card"><h2>Отправить расход</h2><input class="inp" id="exAmt" inputmode="numeric" placeholder="Сумма, ₽"><input class="inp" id="exCom" placeholder="На что потратили" style="margin-top:8px"><input id="exPhoto" type="file" accept="image/*" style="margin:10px 0;max-width:100%"><button class="btn lime wide" id="exSend">Отправить на проверку</button><p id="exMsg" class="muted"></p><div id="exList"></div></section>`;
   h+=`<section class="card"><h2>История</h2>${historyHtml(m.transactions)}</section>`;
-  if(!m.preview)h+=`<div class="foot"><button class="btn" id="out">Выйти</button></div>`;
+  if(!m.preview)h+=`<div class="foot"><button class="btn" id="out">Выйти</button></div>`;else h+=`<div class="foot"><a class="btn" href="/#cars">Вернуться в диспетчерскую</a></div>`;
   show(h);
   document.querySelectorAll("[data-amt]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-amt]").forEach(x=>x.classList.remove("on"));b.classList.add("on");$("#amt").value=Math.round(b.dataset.amt/100);});
   if($("#amt"))$("#amt").oninput=()=>document.querySelectorAll("[data-amt]").forEach(x=>x.classList.remove("on"));
@@ -169,7 +171,7 @@ function finesHtml(m){
   <div>УИН: ${esc(f.uin)} · ${esc(FINE_LABEL[f.status]||f.status)}</div>
   ${!m.preview&&f.status==="open"?`<button class="btn" data-fine-paid="${f.id}" style="margin-top:8px">Сообщить об оплате</button>`:""}</div></div>`).join(""):`<p class="muted">Штрафов пока нет.</p>`}
   ${!m.preview?`<p class="muted">Штрафы оплачиваются отдельно от аренды. Оплату проверит диспетчер.</p>
-  ${m.push_ready?`<button class="btn lime wide" id="pushOn">Включить уведомления (аренда, штрафы, ТО)</button><button class="btn wide" id="pushOff" style="margin-top:8px">Отключить уведомления</button><p class="muted" id="pushMsg">На iPhone откройте кабинет с домашнего экрана.</p>`:""}`:""}</section>`;
+  ${m.push_ready?`<button class="btn lime wide" id="pushOn">Включить уведомления (аренда, штрафы, ТО)</button><button class="btn wide" id="pushOff" style="margin-top:8px">Отключить уведомления</button><p class="muted" id="pushMsg">На iPhone откройте кабинет с домашнего экрана.</p>`:""}`:`<button class="btn wide" disabled>Включить уведомления (аренда, штрафы, ТО)</button><p class="muted">В предпросмотре уведомления не отправляются.</p>`}</section>`;
 }
 async function reportFine(id){
   if(!confirm("Вы уже оплатили этот штраф? Диспетчер проверит оплату."))return;

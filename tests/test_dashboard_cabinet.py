@@ -120,3 +120,21 @@ def test_owner_previews_a_cabinet_and_driver_logs_out(fin_dash):
     csrf = d.get('/api/d/me', base_url=BASE).get_json()['csrf']
     assert d.post('/api/d/logout', base_url=BASE, headers={**ORIGIN, 'X-CSRF': csrf}).get_json()['ok']
     assert d.get('/api/d/me', base_url=BASE).status_code == 401
+
+
+def test_free_car_preview_keeps_history_private_and_never_opens_driver_session(fin_dash):
+    from sqlalchemy import text
+    app,eng,owner=setup(fin_dash)
+    with eng.begin() as conn:
+        conn.execute(text("UPDATE cars SET driver=NULL,status='Свободна' WHERE code='621'"))
+    # Old wallet history still exists, but must never appear in a demo.
+    before=count(eng,'driver_wallet_transactions')
+    me=owner.get('/api/d/me?code=621',base_url=BASE).get_json()
+    assert me['preview'] is True and me['demo'] is True
+    assert me['driver']=='Водитель не назначен' and me['balance']==0
+    assert not me['pay_ready'] and not me['push_ready'] and me['csrf']==''
+    assert me['transactions']==me['debts']==me['fines']==me['alerts']==[] and me['contract'] is None
+    assert owner.get('/api/d/me',base_url=BASE).status_code==401
+    assert owner.post('/api/d/pay',base_url=BASE,headers=ORIGIN,json={'amount':100}).status_code==401
+    assert app.test_client().get('/api/d/me?code=621',base_url=BASE).status_code==401
+    assert count(eng,'driver_wallet_transactions')==before
