@@ -86,6 +86,25 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
     def csrf_ok(row):
         return same_origin() and hmac.compare_digest(row.csrf_token or "", request.headers.get("X-CSRF", ""))
 
+    # Public, clearly labeled demo invitation. No database/API calls, writable
+    # forms, actual personal data, tickets, contracts, payments or sessions.
+    @app.get("/d/demo")
+    def driver_demo_page():
+        return send_file(static_dir / "driver-demo.html", mimetype="text/html", max_age=0)
+
+    @app.get("/d/demo.js")
+    def driver_demo_script():
+        return send_file(static_dir / "driver-demo.js", mimetype="application/javascript", max_age=0)
+
+    @app.get("/d/demo-manifest.webmanifest")
+    def driver_demo_manifest():
+        response = jsonify(name="Клевер Парк — тест регистрации",short_name="КП Тест",id="/d/demo",
+                           start_url="/d/demo",scope="/d/demo",display="standalone",
+                           icons=[{"src":"/driver-icon.png","sizes":"192x192","type":"image/png"},
+                                  {"src":"/driver-icon-512.png","sizes":"512x512","type":"image/png"}])
+        response.mimetype = "application/manifest+json"
+        return response
+
     @app.get("/d")
     def driver_page():
         if request.query_string and set(request.args) - {"payment", "code"}:
