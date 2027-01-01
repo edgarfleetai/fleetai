@@ -12,7 +12,7 @@ async function api(path,body){const r=await fetch("/contract-local/"+path,{metho
 api("signing-status").then(j=>{ready=j.ready;previewMode=j.preview;rules=j.rules;}).catch(()=>{});
 if(location.hash){const p=new URLSearchParams(location.hash.slice(1));const incoming=p.get("invite")||"";if(/^[A-Za-z0-9_-]{32}$/.test(incoming))inviteToken=incoming;history.replaceState(null,"","/contract-local/photoact");for(const [id,max] of Object.entries({contract:64,car:32,vin:17})){const x=p.get(id);if(x&&x.length<=max)$(id).value=x;}if(p.get("kind")==="return")$("kind").value="return";if(inviteToken)api("invite-context",{invite:inviteToken}).then(j=>{inviteCar=j.car_code;contractNonce=j.contract_nonce||"";$("car").value=inviteCar;$("car").readOnly=true;$("contract").value=contractNonce;$("contract").readOnly=true;}).catch(()=>status("Приглашение недействительно или истекло."));}
 function refresh(){ $("count").textContent=photos.size+"/7";$("generate").disabled=busy>0||photos.size!==required.length;}
-function invalidate(){rev++;proof=null;locked=null;challenge=null;$("output").textContent="";$("signing").hidden=true;$("export").hidden=true;$("challenge").value="";$("code").value="";$("accept").checked=false;$("confirm").disabled=false;$("demo-cabinet").hidden=true;}
+function invalidate(){rev++;proof=null;locked=null;challenge=null;$("output").textContent="";$("pdf-status").textContent="";$("download-pdf").disabled=false;$("signing").hidden=true;$("export").hidden=true;$("challenge").value="";$("code").value="";$("accept").checked=false;$("confirm").disabled=false;$("demo-cabinet").hidden=true;}
 function make(tag,text){const e=document.createElement(tag);if(text)e.textContent=text;return e;}
 async function toJpeg(file){
  if(!file||!file.type.startsWith("image/")||file.size>20*1024*1024)throw Error("Нужна фотография до 20 МБ.");
@@ -62,6 +62,13 @@ $("confirm").onclick=async()=>{
  const gen=rev,c=challenge,code=val("code");$("code").value="";$("confirm").disabled=true;
  try{const r=await api("sign",{...c,code,accepted_document:true,rules});if(gen!==rev)return;proof=r.receipt;$("sign-status").textContent=previewMode?"Учебный код подтверждён. Акт не подписан юридически и аренда не изменена.":"Подтверждение получено. Сохраните экземпляр с квитанцией.";if(r.cabinet_url){const target=new URL(r.cabinet_url,location.origin);if(target.origin===location.origin&&(target.pathname==="/d"||target.pathname==="/d/demo")){$("demo-cabinet").href=target.href;$("demo-cabinet").textContent=previewMode?"Открыть учебный кабинет":"Войти в свой кабинет";$("demo-cabinet").hidden=false;}}else if(previewMode)$("demo-cabinet").hidden=false;}
  catch(e){if(gen===rev){$("sign-status").textContent=e.message;$("confirm").disabled=false;}}
+};
+$("download-pdf").onclick=async()=>{
+ if(!locked)return;const gen=rev,act=locked,receipt=proof,button=$("download-pdf");
+ button.disabled=true;$("pdf-status").textContent="Формируем PDF с фотографиями…";
+ try{const blob=await FleetPdf.create(act.document,receipt,act.photos);if(gen!==rev||proof!==receipt)return;FleetPdf.download(blob,"Фотоакт-Клевер-Парк-"+(receipt?receipt.nonce.slice(0,8):"черновик")+".pdf");$("pdf-status").textContent="PDF готов. Проверьте папку загрузок.";}
+ catch(_){if(gen===rev)$("pdf-status").textContent="Не удалось сформировать PDF. Попробуйте ещё раз.";}
+ finally{if(gen===rev)button.disabled=false;}
 };
 $("download").onclick=()=>{if(!locked)return;const blob=new Blob([JSON.stringify({...locked,receipt:proof},null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=make("a");a.href=url;a.download=(proof?(previewMode?"Klever-act-test-":"Klever-act-confirmed-"):"Klever-act-draft-")+String(val("car")).replace(/[^a-zA-Z0-9_-]/g,"")+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
 $("clear").onclick=()=>{epoch++;busy=0;invalidate();photos.clear();extras=[];drawExtras();for(const id of ids)if(!["kind","docs","keys"].includes(id))$(id).value="";for(const img of $("slots").querySelectorAll("img")){img.removeAttribute("src");img.hidden=true;}for(const x of $("slots").querySelectorAll("input")){x.value="";x.disabled=false;}for(const x of $("slots").querySelectorAll("small"))x.textContent="Фото отсутствует";$("extra").value="";$("extra").disabled=false;refresh();status("Данные очищены.");};
