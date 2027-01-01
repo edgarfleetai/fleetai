@@ -9,6 +9,7 @@ FILES = {
     "tesseract.min.js": ("local-contract-ocr/tesseract.min.js", "application/javascript"),
     "worker.min.js": ("local-contract-ocr/worker.min.js", "application/javascript"),
     "tesseract-core-lstm.wasm.js": ("local-contract-ocr/tesseract-core-lstm.wasm.js", "application/javascript"),
+    "eng.traineddata.gz": ("local-contract-ocr/eng.traineddata.gz", "application/octet-stream"),
     "rus.traineddata.gz": ("local-contract-ocr/rus.traineddata.gz", "application/octet-stream"),
 }
 PREFIX = "/contract-local"
