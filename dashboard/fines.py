@@ -155,7 +155,7 @@ def insert_draft(s, data, *, require_source=False):
     return f, True
 
 
-def register_owner(app, engine, *, api_owner, write_guard, enabled):
+def register_owner(app, engine, *, write_engine, api_owner, write_guard, enabled):
     def require_write():
         write_guard()
         if not enabled:
@@ -164,8 +164,10 @@ def register_owner(app, engine, *, api_owner, write_guard, enabled):
     @app.get("/api/v4/fines")
     def owner_fines():
         api_owner()
+        if not enabled:
+            return _fail("Раздел штрафов временно недоступен", 503)
         if not available(engine):
-            return jsonify(ok=True, fines=[], cars=[])
+            return _fail("Хранилище штрафов не готово", 503)
         with Session(engine) as s:
             rows = s.query(Fine).order_by(Fine.id.desc()).limit(500).all()
             cars = [{"code": c.code, "plate": c.plate, "driver": c.driver}
@@ -175,7 +177,7 @@ def register_owner(app, engine, *, api_owner, write_guard, enabled):
     def intake(data, require_source=False):
         if not isinstance(data, dict):
             return _fail("Некорректное уведомление")
-        with Session(engine) as s:
+        with Session(write_engine) as s:
             try:
                 f, created = insert_draft(s, data, require_source=require_source)
                 out = view(f, True)
@@ -208,7 +210,7 @@ def register_owner(app, engine, *, api_owner, write_guard, enabled):
         data = (request.get_json(silent=True) or {}).get("data") or {}
         if not isinstance(data, dict):
             return _fail("Некорректный запрос")
-        with Session(engine) as s:
+        with Session(write_engine) as s:
             try:
                 f = s.scalar(select(Fine).where(Fine.id == fid).with_for_update())
                 if not f:

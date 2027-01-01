@@ -82,7 +82,19 @@ def create_app(config=None):
         # session factory at this database. Reads keep the read-only engine.
         ops.configure_writes(app.config["DATABASE_URL"])
     fines_enabled = writes_enabled and not ops_save
-    fines.setup(engine, fines_enabled)
+    fine_write_engine = None
+    if fines_enabled:
+        from fleetai import db as fleet_db
+        from sqlalchemy.exc import SQLAlchemyError
+        fine_write_engine = fleet_db.engine
+        try:
+            # data.make_engine deliberately uses default_transaction_read_only=on.
+            # Only the existing separately configured write engine may migrate/write.
+            fines.setup(fine_write_engine, True)
+        except SQLAlchemyError as error:
+            app.logger.warning("fine storage unavailable: %s", type(error).__name__)
+            fines_enabled = False  # keep the rest of the dispatch site available
+
     fails = {}
     cache, cache_lock = {}, threading.Lock()
     CACHE_SECONDS = 150  # warm loop refreshes every ~65 s; writes clear it at once
@@ -147,7 +159,7 @@ def create_app(config=None):
             if fines_enabled and time.time() - last_fine_check > 300:
                 last_fine_check = time.time()
                 try:
-                    fines.notify_due(app, engine)
+                    fines.notify_due(app, fine_write_engine)
                 except Exception as error:
                     app.logger.warning("fine reminder failed: %s", type(error).__name__)
             # mileage/maintenance reads Wialon history: every ~10 minutes is enough
@@ -256,7 +268,8 @@ def create_app(config=None):
     # driver cabinet on this site (dashboard/cabinet.py)
     driver_link_url = cabinet.register(app, engine, same_origin=same_origin, public_url=app.config["PUBLIC_URL"],
                                        writes_enabled=writes_enabled and not ops_save, static_dir=STATIC,
-                                       current_owner=current_owner)
+                                       current_owner=current_owner, fines_enabled=fines_enabled,
+                                       fine_write_engine=fine_write_engine)
 
     def investor_report_bundle(key, idx):
         """(report, owner's notes, {code: "model · plate"}) for one period, or None if he has no cars."""
@@ -797,7 +810,8 @@ def create_app(config=None):
                   op_ids=history.op_ids_since(engine, before))
         return jsonify(result), status
 
-    fines.register_owner(app, engine, api_owner=api_owner, write_guard=write_guard, enabled=fines_enabled)
+    fines.register_owner(app, engine, write_engine=fine_write_engine,
+                         api_owner=api_owner, write_guard=write_guard, enabled=fines_enabled)
     claims.register(app, engine, api_owner=api_owner, write_guard=write_guard, clear_cache=clear_cache,
                     audit=audit, writes_enabled=writes_enabled and not ops_save)
 
