@@ -1,0 +1,1 @@
+Offline assets: tesseract.js 6.0.1, tesseract.js-core bundled transitive version (see upstream license), @tesseract.js-data/rus 1.0.0 (4.0.0_best_int). All runtime paths are same-origin. No third-party CDN or OCR API. The Russian model is Apache-2.0 (Tesseract tessdata). No driver images or OCR results belong in this directory.

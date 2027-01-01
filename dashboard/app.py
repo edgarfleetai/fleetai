@@ -23,7 +23,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, session
 from . import claims, vehicle_status
 from werkzeug.security import check_password_hash
 
-from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, ops, owner_push, payfix, rent, service, tasks, wialon
+from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, local_contract, local_signing, ops, owner_push, payfix, registration, rent, service, tasks, wialon
 
 STATIC = Path(__file__).resolve().parent / "static"
 ACTION_NAMES = {"topup": "Пополнение кошелька водителя", "fine": "Штраф водителю", "assign": "Назначение водителя",
@@ -65,8 +65,17 @@ def create_app(config=None):
         SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=SESSION_HOURS),
     )
+    app.config.update(REGISTRATION_READY=os.getenv("DASHBOARD_REGISTRATION_READY")=="1",
+                      REGISTRATION_DATA_REGION=os.getenv("DASHBOARD_REGISTRATION_DATA_REGION",""),
+                      REGISTRATION_NOTICE_VERSION=os.getenv("DASHBOARD_REGISTRATION_NOTICE_VERSION",""),
+                      REGISTRATION_NOTICE_TEXT=os.getenv("DASHBOARD_REGISTRATION_NOTICE_TEXT",""))
+    app.config.update(LOCAL_SIGNING_READY=os.getenv("DASHBOARD_LOCAL_SIGNING_READY")=="1",
+                      LOCAL_SIGNING_REGION=os.getenv("DASHBOARD_LOCAL_SIGNING_REGION",""),
+                      LOCAL_SIGNING_RULES_APPROVED=os.getenv("DASHBOARD_LOCAL_SIGNING_RULES_APPROVED")=="1",
+                      LOCAL_SIGNING_SINGLE_WORKER=os.getenv("DASHBOARD_LOCAL_SIGNING_SINGLE_WORKER")=="1")
     if config:
         app.config.update(config)
+    app.config.setdefault("LOCAL_SIGNING_PREVIEW", not app.testing)
     if not app.config["SECRET_KEY"] or len(app.config["SECRET_KEY"]) < 32:
         raise RuntimeError("DASHBOARD_SECRET_KEY must be set (32+ characters)")
     if not app.config["DATABASE_URL"]:
@@ -110,6 +119,15 @@ def create_app(config=None):
         except SQLAlchemyError as error:
             app.logger.warning("owner push storage unavailable: %s", type(error).__name__)
             owner_push_enabled = False
+
+    registration_enabled = bool(writes_enabled and not ops_save and fine_write_engine is not None
+                                and registration.ready(app))
+    if registration_enabled:
+        try:
+            registration.setup(fine_write_engine)
+        except SQLAlchemyError as error:
+            app.logger.warning("registration storage unavailable: %s", type(error).__name__)
+            registration_enabled = False
 
     fails = {}
     cache, cache_lock = {}, threading.Lock()
@@ -161,6 +179,7 @@ def create_app(config=None):
         cycle = 0
         last_fine_check = 0
         last_owner_push = 0
+        last_registration_purge = 0
         last_accrual = time.time() - 1740   # first run a minute after start, when the app is fully set up
         while True:
             if writes_enabled and not ops_save and app.config.get("RENT_ACCRUAL", True) \
@@ -204,6 +223,12 @@ def create_app(config=None):
                     owner_push.notify_due(app, engine, fine_write_engine, alert_summary)
                 except Exception as error:
                     app.logger.warning("owner push check failed: %s", type(error).__name__)
+            if registration_enabled and time.time() - last_registration_purge >= 3600:
+                last_registration_purge = time.time()
+                try:
+                    registration.purge_expired(fine_write_engine)
+                except Exception as error:
+                    app.logger.warning("registration retention check failed: %s",type(error).__name__)
             cycle += 1
             time.sleep(45)
 
@@ -247,6 +272,9 @@ def create_app(config=None):
             "default-src 'self'; script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
             "img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if request.path == local_contract.PREFIX or request.path.startswith(local_contract.PREFIX + "/"):
+            resp.headers["Content-Security-Policy"] = local_contract.CSP
+            resp.headers["Referrer-Policy"] = "no-referrer"
         if not app.testing:
             resp.headers["Strict-Transport-Security"] = "max-age=31536000"
         resp.headers["Cache-Control"] = "no-store"
@@ -338,7 +366,7 @@ def create_app(config=None):
     def fleet():
         owner = api_owner()
         result = data.load_fleet(engine)
-        result.update(owner=owner, csrf=session.get("csrf", ""), generated_at=int(time.time()))
+        result.update(owner=owner, csrf=session.get("csrf", ""), generated_at=int(time.time()), registration_ready=registration_enabled)
         return jsonify(result)
 
     @app.get("/api/v4/finance")
@@ -875,6 +903,11 @@ def create_app(config=None):
                     api_owner=api_owner, write_guard=write_guard, load_summary=alert_summary)
     owner_push.register(app, engine, fine_write_engine, enabled=owner_push_enabled,
                         api_owner=api_owner, write_guard=write_guard, static_dir=STATIC)
+    local_contract.register(app, STATIC)
+    local_signing.register(app, STATIC, api_owner=api_owner, write_guard=write_guard, same_origin=same_origin)
+    registration.register(app, engine, fine_write_engine, enabled=registration_enabled,
+                          api_owner=api_owner, write_guard=write_guard, same_origin=same_origin,
+                          public_url=app.config["PUBLIC_URL"], static_dir=STATIC)
 
     fines.register_owner(app, engine, write_engine=fine_write_engine,
                          api_owner=api_owner, write_guard=write_guard, enabled=fines_enabled)

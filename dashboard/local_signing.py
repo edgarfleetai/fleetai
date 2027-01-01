@@ -1,0 +1,123 @@
+"""One-time in-person signing evidence. Raw documents never cross this boundary.
+
+Deliberately not enabled for real signing until the operator's legal rules and
+data-processing arrangements are verified. No lease, assignment, or wallet writes.
+The current implementation uses one process for short-lived challenge state.
+"""
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import threading
+import time
+from flask import abort, jsonify, request, send_file, session
+
+HEX64=re.compile(r"^[0-9a-f]{64}$")
+KEY=re.compile(r"^[0-9a-f]{32}$")
+CODE=re.compile(r"^[0-9]{8}$")
+TTL=600
+ATTEMPTS=5
+MAX_PENDING=256
+RULESET="fleetai-in-person-code-v1"
+
+def register(app, static_dir, *, api_owner, write_guard, same_origin):
+    pending={}
+    lock=threading.Lock()
+    real=bool(app.config.get("LOCAL_SIGNING_READY") and app.config.get("LOCAL_SIGNING_REGION")=="RU"
+                 and app.config.get("LOCAL_SIGNING_RULES_APPROVED") and app.config.get("LOCAL_SIGNING_SINGLE_WORKER"))
+    preview=bool(app.config.get("LOCAL_SIGNING_PREVIEW")) and not real
+    enabled=real or preview
+    active_rules=RULESET if real else "fleetai-preview-code-v1"
+    evidence_kind="in-person-code-evidence" if real else "test-only-not-signature"
+    # Domain separate from session tokens. Stable secret is needed for verifying exported proof.
+    secret=app.config["SECRET_KEY"]
+    if isinstance(secret,str):
+        secret=secret.encode()
+    key=hmac.digest(secret,("fleetai:local-signing:receipt:v1:"+active_rules).encode(),"sha256")
+    def mac(data):
+        return hmac.new(key,json.dumps(data,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode(),"sha256").hexdigest()
+    def body(fields):
+        if request.query_string or not same_origin():
+            abort(403)
+        if not request.is_json or (request.content_length or 0)>4096:
+            abort(400)
+        b=request.get_json(silent=True)
+        if not isinstance(b,dict) or set(b)!=set(fields):
+            abort(400)
+        return b
+    def challenge(b):
+        d,n=b["digest"],b["nonce"]
+        if not isinstance(d,str) or not HEX64.fullmatch(d) or not isinstance(n,str) or not KEY.fullmatch(n):
+            abort(400)
+        return d,n
+    def ready():
+        if not enabled: abort(503)
+    def clean(now):
+        for n,r in list(pending.items()):
+            if r["expires"]<=now: pending.pop(n,None)
+    @app.get("/contract-local/signing-status")
+    def local_sign_status():
+        if request.query_string: abort(400)
+        return jsonify(ready=enabled, rules=active_rules, preview=preview)
+    @app.get("/contract-local/owner")
+    def local_sign_owner():
+        api_owner()
+        return send_file(static_dir/"local-sign-owner.html",mimetype="text/html",max_age=0)
+    @app.get("/contract-local/owner/session")
+    def local_sign_session():
+        api_owner()
+        if request.query_string: abort(400)
+        return jsonify(ready=enabled,csrf=session.get("csrf",""),rules=active_rules,preview=preview)
+    @app.post("/contract-local/owner/issue")
+    def local_sign_issue():
+        ready();write_guard()
+        owner=api_owner()
+        b=body(("digest","nonce","originals_checked","approved_document","rules"))
+        d,n=challenge(b)
+        if b["originals_checked"] is not True or b["approved_document"] is not True or b["rules"]!=active_rules:
+            abort(400)
+        now=int(time.time())
+        with lock:
+            clean(now)
+            if n in pending: abort(409)
+            if len(pending)>=MAX_PENDING: abort(429)
+            code=f"{secrets.randbelow(100_000_000):08d}"
+            pending[n]={"digest":d,"code_mac":mac([n,d,code]),"issued":now,"expires":now+TTL,
+                        "owner":mac(["owner",owner]),"attempts":0,"consumed":False}
+        return jsonify(code=code,expires=now+TTL)
+    @app.post("/contract-local/sign")
+    def local_sign_confirm():
+        ready()
+        b=body(("digest","nonce","code","accepted_document","rules"))
+        d,n=challenge(b)
+        if not isinstance(b["code"],str) or not CODE.fullmatch(b["code"]) or b["accepted_document"] is not True or b["rules"]!=active_rules:
+            abort(400)
+        now=int(time.time())
+        with lock:
+            clean(now)
+            r=pending.get(n)
+            if not r or r["consumed"] or r["attempts"]>=ATTEMPTS:
+                abort(409)
+            r["attempts"]+=1
+            if not hmac.compare_digest(r["digest"],d) or not hmac.compare_digest(r["code_mac"],mac([n,d,b["code"]])):
+                abort(403)
+            r["consumed"]=True
+            r["code_mac"]=""
+            receipt={"v":1,"digest":d,"nonce":n,"owner_ref":r["owner"],"owner_confirmed_at":r["issued"],
+                     "driver_confirmed_at":now,"rules":active_rules,"kind":evidence_kind}
+            receipt["proof"]=mac(receipt)
+        return jsonify(receipt=receipt)
+    @app.post("/contract-local/owner/verify")
+    def local_sign_verify():
+        ready();write_guard()
+        owner=api_owner()
+        b=body(("digest","receipt"))
+        if not isinstance(b["digest"],str) or not HEX64.fullmatch(b["digest"]): abort(400)
+        r=b["receipt"]
+        fields={"v","digest","nonce","owner_ref","owner_confirmed_at","driver_confirmed_at","rules","kind","proof"}
+        if not isinstance(r,dict) or set(r)!=fields or not isinstance(r["proof"],str): abort(400)
+        expected=mac({k:v for k,v in r.items() if k!="proof"})
+        ok=(hmac.compare_digest(expected,r["proof"]) and r["digest"]==b["digest"]
+            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==active_rules and r["kind"]==evidence_kind)
+        return jsonify(valid=ok)
