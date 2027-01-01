@@ -55,12 +55,13 @@ async function create(documentText,receipt,photos=[]){
   y+=heading?9:5;
  }
  if(receipt?.kind==="test-only-not-signature"||receipt?.kind==="test-only-photo-check")paragraph("УЧЕБНЫЙ ЭКЗЕМПЛЯР — НЕ ЮРИДИЧЕСКАЯ ПОДПИСЬ",true);
+ else if(receipt?.kind==="operational-local-code-confirmation")paragraph("РАБОЧЕЕ ПОДТВЕРЖДЕНИЕ КОДОМ",true);
  else if(!receipt)paragraph("ЧЕРНОВИК — НЕ ПОДТВЕРЖДЁН",true);
  for(const line of documentText.split("\n")){if(!line.trim()){y+=12;continue;}paragraph(line,/^(#{1,6}\s|\*\*|АКТ [А-Я])/.test(line));}
  if(receipt){
   paragraph("Квитанция подтверждения",true);
-  paragraph(["test-only-photo-check","driver-photo-check-evidence"].includes(receipt.kind)?"Водитель подтвердил фотоконтроль. Владелец отдельно фотоакт не подписывал.":receipt.kind==="test-only-not-signature"?"Учебный код подтверждён. Документ юридически не подписан.":"Подтверждение одноразовым кодом получено.");
-  paragraph((["test-only-photo-check","driver-photo-check-evidence"].includes(receipt.kind)?"Ранее подтверждённый договор: ":"Подтверждение владельца: ")+formatTime(receipt.owner_confirmed_at));
+  paragraph(["test-only-photo-check","driver-photo-check-evidence","operational-driver-photo-check"].includes(receipt.kind)?"Водитель подтвердил фотоконтроль. Владелец отдельно фотоакт не подписывал.":receipt.kind==="test-only-not-signature"?"Учебный код подтверждён. Документ юридически не подписан.":receipt.kind==="operational-local-code-confirmation"?"Подтверждение одноразовым кодом получено. Юридическая сила электронной подписи отдельно не заверена.":"Подтверждение одноразовым кодом получено.");
+  paragraph((["test-only-photo-check","driver-photo-check-evidence","operational-driver-photo-check"].includes(receipt.kind)?"Ранее подтверждённый договор: ":"Подтверждение владельца: ")+formatTime(receipt.owner_confirmed_at));
   paragraph("Подтверждение водителя: "+formatTime(receipt.driver_confirmed_at));
   paragraph("Номер: "+receipt.nonce);
   paragraph("Контрольная сумма SHA-256: "+receipt.digest);
@@ -91,7 +92,7 @@ async function save(blob,name){
  }
  download(blob,name);return "download";
 }
-function exportControl(button,status){
+function exportControl(button,status,onExported=()=>{}){
  let version=0,cached=null,pending=null;
  const clear=()=>{version++;cached=null;pending=null;button.disabled=true;status.textContent="";};
  async function prepare(doc,receipt,photos,name){
@@ -107,12 +108,12 @@ function exportControl(button,status){
   try{
    const result=await save(blob,name);
    if(v!==version)return;
-   status.textContent=result==="cancel"?"Сохранение отменено. Можно повторить.":result==="share"?"Можно продолжить регистрацию.":"PDF в загрузках или отдельной вкладке. Регистрация остаётся открытой.";
+   status.textContent=result==="cancel"?"Сохранение отменено. Можно повторить.":result==="share"?"Можно продолжить регистрацию.":"PDF в загрузках или отдельной вкладке. Регистрация остаётся открытой.";if(result!=="cancel")onExported();
   }catch(_){
    if(v===version){
     status.textContent="Не удалось открыть меню сохранения. Нажмите ещё раз или откройте PDF отдельно.";
     const a=document.createElement("button");a.type="button";a.className="secondary";a.textContent="Открыть PDF в отдельной вкладке";
-    a.onclick=()=>{if(v===version&&cached)download(blob,name);};
+    a.onclick=()=>{if(v===version&&cached){download(blob,name);onExported();}};
     status.append(a);
    }
   }finally{if(v===version)button.disabled=false;}

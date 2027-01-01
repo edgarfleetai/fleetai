@@ -123,3 +123,36 @@ second owner signature. Existing owner-issued cabinet links remain supported.
 - With the owner present, pilot an actual free car only after verifying the
   signed-copy handling, data arrangement, zero prior balance/deposit and the
   live payment readiness. Do not initiate a bank payment as an automated test.
+
+## ID-only operational release (owner approved, 2027-01-02)
+
+This is a distinct, explicitly authorized **live operational** mode; the
+previous Russia/legal-signing attestation is not changed. Enable only
+`DASHBOARD_LOCAL_OPERATIONAL_READY=1` together with the verified single-worker
+configuration. Do not set `DASHBOARD_LOCAL_SIGNING_REGION=RU` on Render.
+
+- The driver still processes passport, name, address and phone locally on the
+  device and exports the contract and photo report. No raw image, document, name,
+  phone or address is accepted by the onboarding server. The owner authorization
+  can only create an automatically generated opaque service ID for the new
+  driver. Any proposed name supplied by the owner client is rejected in this
+  mode. An existing assigned driver cannot be enrolled through this flow:
+  use the existing driver cabinet workflow instead.
+- The owner confirms the exact contract digest and explicitly authorizes
+  assignment under the existing financial rules after actual photo inspection.
+  The code is an operational agreement/version confirmation, NOT an attestation
+  of the legal validity of an electronic signature. The displayed receipt and
+  rule namespace are distinct from preview and verified legal-signing evidence.
+  Both local copies must be saved before navigating away; no extra owner code.
+- The service ID can still be linkable to a person by the operator. This
+  reduces information disclosure; it is not a categorical guarantee of
+  anonymization or compliance with 152-FZ. The owner should verify the privacy
+  and simple electronic signature arrangements separately. The existing
+  bank/cabinet/financial data infrastructure is unchanged; no region claim
+  is made, and no new passport database is created.
+- Re-test the operational path with synthetic data using
+  `CHECK_OPERATIONAL_ID_ONLY=1 scripts/check_local_real_registration_browser.py`.
+  Live release checks must not reserve a real vehicle, create an assignment,
+  or send a bank payment. Real issuance is solely triggered by the owner's
+  personal approval of the applicant's exact contract and the driver's
+  confirmation of photo inspection.

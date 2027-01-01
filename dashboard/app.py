@@ -69,7 +69,8 @@ def create_app(config=None):
                       REGISTRATION_DATA_REGION=os.getenv("DASHBOARD_REGISTRATION_DATA_REGION",""),
                       REGISTRATION_NOTICE_VERSION=os.getenv("DASHBOARD_REGISTRATION_NOTICE_VERSION",""),
                       REGISTRATION_NOTICE_TEXT=os.getenv("DASHBOARD_REGISTRATION_NOTICE_TEXT",""))
-    app.config.update(LOCAL_SIGNING_READY=os.getenv("DASHBOARD_LOCAL_SIGNING_READY")=="1",
+    app.config.update(LOCAL_OPERATIONAL_READY=os.getenv("DASHBOARD_LOCAL_OPERATIONAL_READY")=="1",
+                      LOCAL_SIGNING_READY=os.getenv("DASHBOARD_LOCAL_SIGNING_READY")=="1",
                       LOCAL_SIGNING_REGION=os.getenv("DASHBOARD_LOCAL_SIGNING_REGION",""),
                       LOCAL_SIGNING_RULES_APPROVED=os.getenv("DASHBOARD_LOCAL_SIGNING_RULES_APPROVED")=="1",
                       LOCAL_SIGNING_SINGLE_WORKER=os.getenv("DASHBOARD_LOCAL_SIGNING_SINGLE_WORKER")=="1")
@@ -87,7 +88,9 @@ def create_app(config=None):
     writes_enabled = (os.environ.get("DASHBOARD_READ_ONLY") or "").strip() != "1"
     ops_save = app.config.get("OPS_SAVE")
     # The driver onboarding flow must never enable live assignments in an explicitly read-only instance.
-    if not writes_enabled or ops_save:app.config["LOCAL_SIGNING_READY"]=False
+    if not writes_enabled or ops_save:
+        app.config["LOCAL_SIGNING_READY"]=False
+        app.config["LOCAL_OPERATIONAL_READY"]=False
     if writes_enabled and not ops_save:
         # Operations are saved by the old FleetAI's own save_operation; point its
         # session factory at this database. Reads keep the read-only engine.

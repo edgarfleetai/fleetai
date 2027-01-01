@@ -15,14 +15,13 @@ from flask import abort, jsonify, request
 from fleetai import auth
 from fleetai import db as fleet_db
 from fleetai.models import Car
+from .local_mode import modes
 
 TOKEN=re.compile(r"^[A-Za-z0-9_-]{32}$")
 TTL=7200
 class Invitations:
     def __init__(self, app, link_url):
-        self.real=bool(app.config.get("LOCAL_SIGNING_READY") and app.config.get("LOCAL_SIGNING_REGION")=="RU"
-            and app.config.get("LOCAL_SIGNING_RULES_APPROVED") and app.config.get("LOCAL_SIGNING_SINGLE_WORKER"))
-        self.preview=bool(app.config.get("LOCAL_SIGNING_PREVIEW")) and not self.real
+        self.legal,self.operational,self.real,self.preview=modes(app.config)
         self.link_url=link_url
         self.key=app.config["SECRET_KEY"].encode() if isinstance(app.config["SECRET_KEY"],str) else app.config["SECRET_KEY"]
         self.rows={}
@@ -103,6 +102,7 @@ class Invitations:
                 return result
     def create(self, owner, code):
         if not (self.real or self.preview):abort(503)
+        if self.operational:return None
         if not isinstance(code,str) or not code or len(code)>32 or code!=code.strip():abort(400)
         with fleet_db.Session() as s:
             car=s.query(Car).filter(Car.code==code).first()
@@ -124,6 +124,7 @@ class Invitations:
             return {"car_code":r["car"],"contract_nonce":r["contract"],"preview":self.preview}
     def validate(self, raw, owner, purpose):
         if purpose not in ("contract","handover"):abort(400)
+        if self.operational and purpose=="handover":abort(409)
         with self.lock:
             self._purge();r=self.rows.get(self._key(raw))
             if not r or r["completed"] or r["owner"] not in (None,owner):abort(409)
@@ -151,10 +152,11 @@ class Invitations:
         """Owner authorizes a particular free-car assignment with the contract code."""
         if not self.real or self.preview or approved is not True:abort(403)
         if not isinstance(name,str) or len(name.strip())>100 or any(ord(c)<32 for c in name):abort(400)
+        if self.operational and name.strip():abort(400,"В рабочем режиме используется только автоматически созданный служебный ID.")
         with self.lock:
             self._purge();r=self.rows.get(self._key(raw))
             if not r or r["owner"]!=owner or not r.get("public") or r["contract"] or r["completed"]:abort(409)
-            return name.strip() or "Водитель-"+r["car"]+"-"+hmac.new(self.key,("alias:"+self._key(raw)).encode(),hashlib.sha256).hexdigest()[:8].upper()
+            return (name.strip() if not self.operational else "") or "Водитель-"+hmac.new(self.key,("alias:"+self._key(raw)).encode(),hashlib.sha256).hexdigest()[:12].upper()
 
     def complete_real_photoact(self, raw, contract_nonce, digest):
         """Real operation is available only under the existing legal/storage gates.
@@ -185,6 +187,7 @@ class Invitations:
                 if not car:abort(409)
                 if r.get("public"):
                     if not planned or (current.driver or "").strip() or car.status!="Свободна":abort(409)
+                    if self.operational and not re.fullmatch(r"Водитель-[0-9A-F]{12}",planned):abort(409)
                     from fleetai.routes import FLEET_CONTRACT_VEHICLES,FLEET_CONTRACT_OWNERS
                     v=FLEET_CONTRACT_VEHICLES.get(car.code,{})
                     if not self._contract_vehicle_ready(car) or {k:str(v.get(k) or "") for k in r["vehicle_facts"]}!=r["vehicle_facts"] or FLEET_CONTRACT_OWNERS[car.code][1]!=r["authority"]:abort(409)
@@ -196,7 +199,7 @@ class Invitations:
                     if status>=400:abort(409)
                     _apply_driver_assignment_locked(s,car,planned,r["daily"],0,day,preserve_tariff=True)
                     s.flush()
-                elif not r["driver"] or current.driver!=r["driver"]:abort(409)
+                elif self.operational or not r["driver"] or current.driver!=r["driver"]:abort(409)
                 try:ticket,driver=auth.issue_driver_link(s,r["car"])
                 except ValueError:abort(409)
                 assigned_epoch=auth._epoch(s,r["car"])
@@ -255,6 +258,7 @@ def register(app, *, api_owner, write_guard, same_origin, link_url):
         if request.query_string or not request.is_json or (request.content_length or 0)>512:abort(400)
         b=request.get_json(silent=True)
         if not isinstance(b,dict) or set(b)!={"car_code"}:abort(400)
+        if invites.operational:return jsonify(ok=False,message="Для новой выдачи используйте общую ссылку /contract-local."),409
         token=invites.create(api_owner(),b["car_code"])
         if not token:return jsonify(ok=False,message="Сначала назначьте водителя на выбранную машину обычным способом."),409
         return jsonify(ok=True,invite=token,preview=invites.preview,expires_in=TTL)

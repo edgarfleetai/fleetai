@@ -2,15 +2,15 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const required=[["front","Передняя сторона"],["rear","Задняя сторона"],["left","Левая сторона"],["right","Правая сторона"],["dash","Приборная панель: пробег и топливо"],["interior","Салон"],["trunk","Багажник"]];
-const pdfExport=FleetPdf.exportControl($("download-pdf"),$("pdf-status"));
-const photos=new Map();let inviteToken="",inviteCar="",contractNonce="",contractNumber="",extras=[],busy=0,epoch=0,rev=0,proof=null,locked=null,challenge=null,ready=false,previewMode=false,rules="",submitting=false,photoDone=false;
+const pdfExport=FleetPdf.exportControl($("download-pdf"),$("pdf-status"),()=>{if(operationalMode&&photoDone){$("demo-cabinet").hidden=false;$("download-pdf").classList.add("secondary");}});
+const photos=new Map();let inviteToken="",inviteCar="",contractNonce="",contractNumber="",extras=[],busy=0,epoch=0,rev=0,proof=null,locked=null,challenge=null,ready=false,previewMode=false,operationalMode=false,rules="",submitting=false,photoDone=false;
 const ids=["kind","contract","car","vin","mileage","fuel","keys","docs","notes"];
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async t=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t))));
 const val=id=>$(id).value.trim();
 const status=t=>$("status").textContent=t;
 async function api(path,body){const r=await fetch("/contract-local/"+path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},credentials:"omit",cache:"no-store",body:body?JSON.stringify(body):undefined});if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.message||"Код просрочен, недействителен или подписание недоступно.");}return r.json();}
-api("signing-status").then(j=>{ready=j.ready;previewMode=j.preview;rules=j.rules;$("preview-banner").hidden=!j.preview;if(j.ready&&inviteToken){$("one-code-note").hidden=false;$("generate").textContent="Завершить фотоконтроль";}}).catch(()=>{});
+api("signing-status").then(j=>{ready=j.ready;previewMode=j.preview;operationalMode=Boolean(j.operational);rules=j.rules;$("preview-banner").hidden=!j.preview;if(j.ready&&inviteToken){$("one-code-note").hidden=false;$("generate").textContent="Завершить фотоконтроль";}}).catch(()=>{});
 if(location.hash){const p=new URLSearchParams(location.hash.slice(1));const incoming=p.get("invite")||"";const printedNumber=p.get("number")||"";if(/^КП-\d{8}-[A-F0-9]{10}$/.test(printedNumber))contractNumber=printedNumber;if(/^[A-Za-z0-9_-]{32}$/.test(incoming))inviteToken=incoming;history.replaceState(null,"","/contract-local/photoact");for(const [id,max] of Object.entries({contract:64,car:32,vin:17})){const x=p.get(id);if(x&&x.length<=max)$(id).value=x;}if(p.get("kind")==="return")$("kind").value="return";if(inviteToken)api("invite-context",{invite:inviteToken}).then(j=>{inviteCar=j.car_code;contractNonce=j.contract_nonce||"";$("car").value=inviteCar;$("car").readOnly=true;$("contract").value=contractNonce;$("contract").readOnly=true;}).catch(()=>status("Приглашение недействительно или истекло."));}
 if(!inviteToken)$("act-meta").open=true;
 function refresh(){
@@ -67,7 +67,7 @@ $("extra").onchange=async()=>{const gen=epoch,files=Array.from($("extra").files)
 for(const id of ids)$(id).addEventListener("input",()=>{clearFieldError(id);invalidate();});
 function linkCabinet(target){
  const a=$("demo-cabinet");a.href=target.href;a.textContent=previewMode?"Перейти в учебный кабинет":"Войти в свой кабинет";
- a.hidden=false;
+ a.hidden=operationalMode;if(operationalMode)$("download-pdf").classList.remove("secondary");
  if(previewMode){a.onclick=null;return;}
  const token=new URLSearchParams(target.hash.slice(1)).get("token");
  if(!token)throw Error("Не получен ключ кабинета");
@@ -99,7 +99,7 @@ async function completePhotoact(gen,digest){
   const target=new URL(result.cabinet_url,location.origin);
  if(target.origin!==location.origin||target.pathname!==(previewMode?"/d/demo":"/d"))throw Error("Неверная ссылка кабинета");
  proof=result.receipt;photoDone=true;preparePdf();
-  $("completed-status").textContent="Фотоконтроль завершён. Фотоакт сформирован, дополнительный код не нужен.";
+  $("completed-status").textContent=operationalMode?"Фотоконтроль завершён. Сохрани фотоотчёт и передай владельцу перед выходом в кабинет: фото останутся только на устройстве.":"Фотоконтроль завершён. Фотоакт сформирован, дополнительный код не нужен.";
   $("completed-status").hidden=false;$("export-title").textContent="Готово!";
   linkCabinet(target);
   $("signing").hidden=true;$("export").hidden=false;
