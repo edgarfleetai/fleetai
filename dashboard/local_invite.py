@@ -130,11 +130,30 @@ class Invitations:
                     if not current or not current.driver:abort(409)
                     r["driver"]=current.driver;r["epoch"]=auth._epoch(s,r["car"])
             return r["car"]
+    def complete_preview_photoact(self, raw, contract_nonce, digest):
+        """Only the demo cabinet can be opened without a second owner code.
+        Bind the photo checklist to the previous confirmed contract. A retry of
+        the same digest is idempotent and can never issue a real driver ticket.
+        """
+        if not self.preview or self.real:abort(503)
+        with self.lock:
+            self._purge();r=self.rows.get(self._key(raw))
+            if not r or not r["owner"] or r["contract"]!=contract_nonce:abort(409)
+            if r["completed"]:
+                if r.get("photo_digest")!=digest:abort(409)
+            else:
+                r["photo_digest"]=digest
+                r["photo_nonce"]=secrets.token_hex(16)
+                r["photo_at"]=int(time.time())
+                r["completed"]=True
+            return r["owner"],r["contract_confirmed_at"],r["photo_nonce"],r["photo_at"]
+
     def confirm(self, raw, owner, purpose, nonce):
         with self.lock:
             self.validate(raw,owner,purpose);r=self.rows[self._key(raw)]
             if purpose=="contract":
                 r["contract"]=nonce
+                r["contract_confirmed_at"]=int(time.time())
                 return None
             if self.preview:
                 r["completed"]=True

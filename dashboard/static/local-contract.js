@@ -81,10 +81,36 @@ function parseInternationalMRZ(text){
  }
  return {...blank,name};
 }
-if(typeof module!=="undefined"){module.exports={parsePassport,parseRussianMRZ,parseInternationalMRZ};return;}
+function formatPhone(raw){
+ const value=String(raw||"").trim(),digits=value.replace(/\D/g,"");
+ if(!digits)return value.startsWith("+")?"+":"";
+ if(value.startsWith("+")&&!digits.startsWith("7"))return "+"+digits.slice(0,15);
+ if(!value.startsWith("+")&&!/^[789]/.test(digits))return "+"+digits.slice(0,15);
+ const local=(/^[78]/.test(digits)?digits.slice(1):digits).slice(0,10);
+ let result="+7";
+ if(local.length)result+=" ("+local.slice(0,3);
+ if(local.length>3)result+=") "+local.slice(3,6);
+ if(local.length>6)result+="-"+local.slice(6,8);
+ if(local.length>8)result+="-"+local.slice(8,10);
+ return result;
+}
+if(typeof module!=="undefined"){module.exports={parsePassport,parseRussianMRZ,parseInternationalMRZ,formatPhone};return;}
 const $=id=>document.getElementById(id);
-let template="",worker=null,generation=0,busy=false,inviteToken="",inviteCar="";
+for(const id of ["prephone","phone"]){
+ const input=$(id);
+ input.addEventListener("input",()=>{
+  const old=input.value,caret=input.selectionStart,formatted=formatPhone(old);
+  if(old===formatted)return;
+  // Preserve cursor position when editing a digit inside the number.
+  const digitsBefore=old.slice(0,caret??old.length).replace(/\D/g,"").length;
+  input.value=formatted;
+  if(caret!==null&&caret<old.length){const count=digitsBefore+Math.max(0,formatted.replace(/\D/g,"").length-old.replace(/\D/g,"").length);let pos=0,seen=0;while(pos<formatted.length&&seen<count){if(/\d/.test(formatted[pos]))seen++;pos++;}try{input.setSelectionRange(pos,pos);}catch(_){}}
+ });
+ input.addEventListener("blur",()=>{if(["+7","+"].includes(input.value))input.value="";});
+}
+let template="",worker=null,generation=0,busy=false,inviteToken="",inviteCar="",contractNumber="",contractDate="";
 let signingReady=false,previewMode=false,rules="",proof=null,lockedText="",challenge=null,signEpoch=0;
+const pdfExport=FleetPdf.exportControl($("download-pdf"),$("pdf-status"));
 const stages=["registration-start","choose-car","identity-step","review-step","signing","signed-step"];
 const stageNames=["Начало","Автомобиль","Твои данные","Договор","Подтверждение","Договор готов"];
 function showStage(id,scroll=true){
@@ -108,7 +134,7 @@ const signApi=async(path,body)=>{
 };
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async text=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))));
-function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("signed-step").hidden=true;$("continue-sign").disabled=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;$("download-pdf").disabled=true;$("pdf-status").textContent="";$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
+function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("signed-step").hidden=true;$("continue-sign").disabled=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;pdfExport.clear();$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
 signApi("signing-status").then(j=>{signingReady=j.ready;previewMode=j.preview;rules=j.rules;$("preview-banner").hidden=!j.preview;if(j.ready&&!j.preview)$("sample").hidden=true;}).catch(()=>{});
 async function setChallenge(){
  resetSign();if(!signingReady)return;
@@ -129,21 +155,19 @@ $("sign-confirm").onclick=async()=>{
  try{const j=await signApi("sign",{...c,code,accepted_document:true,rules});
  if(epoch!==signEpoch)return;
  proof=j.receipt;$("sign-status").textContent=previewMode?"Учебный код подтверждён. Это НЕ электронная подпись и не начало аренды.":"Подтверждение получено. Сохраните экземпляр и передайте владельцу лично. Это не запускает аренду.";
- $("download-signed").disabled=false;$("download-pdf").disabled=false;$("print").disabled=true;
- $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({invite:inviteToken,contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover"}).toString();$("photoact-link").hidden=false;$("signed-status").textContent=previewMode?"Учебный код подтверждён. Договор юридически не подписан. Можно проверить следующий шаг.":"Сохрани экземпляр договора и продолжи к фотоконтролю.";showStage("signed-step");
+ $("download-signed").disabled=false;$("print").disabled=true;
+ $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({invite:inviteToken,contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover",number:contractNumber}).toString();$("photoact-link").hidden=false;$("signed-status").textContent=previewMode?"Учебный код подтверждён. Договор юридически не подписан. Можно проверить следующий шаг.":"Сохрани экземпляр договора и продолжи к фотоконтролю.";showStage("signed-step");preparePdf();
  }catch(e){if(epoch===signEpoch){$("sign-status").textContent=e.message;$("sign-confirm").disabled=false;}}
 };
-$("download-pdf").onclick=async()=>{
+function preparePdf(){
  if(!proof||!lockedText)return;
- const epoch=signEpoch,receipt=proof,current=lockedText;const button=$("download-pdf");button.disabled=true;$("pdf-status").textContent="Формируем PDF…";
- try{const blob=await FleetPdf.create(current,receipt);if(epoch!==signEpoch)return;FleetPdf.download(blob,"Договор-Клевер-Парк-"+receipt.nonce.slice(0,8)+".pdf");$("pdf-status").textContent="PDF готов. Проверьте папку загрузок.";}
- catch(_){if(epoch===signEpoch)$("pdf-status").textContent="Не удалось сформировать PDF. Попробуйте ещё раз.";}
- finally{if(epoch===signEpoch)button.disabled=false;}
-};
+ return pdfExport.prepare(lockedText,proof,[],"Договор-"+contractNumber+".pdf");
+}
+$("download-pdf").onclick=()=>pdfExport.click(preparePdf);
 $("download-signed").onclick=()=>{
  if(!proof||!lockedText)return;
  const blob=new Blob([JSON.stringify({document:lockedText,receipt:proof},null,2)],{type:"application/json"});
- const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="Klever-contract-"+proof.nonce.slice(0,8)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+ FleetPdf.download(blob,"Klever-contract-"+proof.nonce.slice(0,8)+".json");
 };
 
 const assets=location.origin+"/contract-local/assets";
@@ -175,8 +199,9 @@ function fillRecognized(fields){
 }
 configureDocument();
 function setStatus(s){$("status").textContent=s;}
+function todayMoscow(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 function dates(){
- const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+ const date=todayMoscow();
  $("start").value=date; endDate();
 }
 function endDate(){const [y,m,d]=$("start").value.split("-").map(Number);if(!y)return;const last=new Date(Date.UTC(y+1,m,0)).getUTCDate();$("end").value=[y+1,String(m).padStart(2,"0"),String(Math.min(d,last)).padStart(2,"0")].join("-");}
@@ -298,7 +323,12 @@ $("prepare").onclick=()=>{
  if(!val("name")||!citizenship||!internal&&!val("registration-address")||(internal?(!/^\d{4}$/.test(val("series"))||!/^\d{6}$/.test(val("number"))):(!/^[A-ZА-ЯЁ0-9 .-]{2,30}$/iu.test(val("number"))||val("series")&&!/^[A-ZА-ЯЁ0-9 .-]{1,20}$/iu.test(val("series"))))){setStatus("Проверьте гражданство, имя и реквизиты документа.");return;}
  const identity=(internal?"паспорт РФ":"документ, удостоверяющий личность ("+citizenship+")")+" "+[val("series"),val("number")].filter(Boolean).join(" ")+(val("expiry")?", действителен до "+val("expiry"):"");
  if(!val("car")||!val("model")||!val("vin")||!val("plate")||!val("sts")||!val("daily")||!val("weekly")||!val("start")||!val("end")||val("end")<=val("start")){$("vehicle-conditions").open=true;setStatus("Проверьте реквизиты машины, обе ставки и срок.");return;}
+ const today=todayMoscow();
+ if(!contractNumber||today!==contractDate){contractDate=today;contractNumber="КП-"+today.replace(/-/g,"")+"-"+hex(crypto.getRandomValues(new Uint8Array(5))).toUpperCase();}
+ const displayDate=today.split("-").reverse().join(".");
  const values={
+ "№ ________        «___» __________ 20___ г.":"№ "+contractNumber+"    "+displayDate,
+ "Договор № ______":"Договор № "+contractNumber,
  "[ФИО, статус при коммерческой деятельности, серия и номер паспорта из проверенного оригинала, основной телефон]":val("name")+", гражданство "+citizenship+", "+identity+", адрес регистрации "+(val("registration-address")||"не указан")+", телефон "+(val("phone")||"не указан"),
  "[марка, модель, год выпуска, цвет, VIN, госномер, серия и номер СТС, код парка]":val("model")+", VIN "+val("vin")+", госномер "+val("plate")+", СТС "+val("sts")+", код "+val("car"),
  "[собственность / договор / согласие собственника / доверенность]":val("authority")||"[основание требуется проверить]",
@@ -319,7 +349,7 @@ $("prepare").onclick=()=>{
  showStage("review-step");
 };
 $("print").onclick=()=>window.print();
-function clear(){const kept={};if(inviteToken)for(const id of ["car","model","vin","plate","sts","daily","weekly","authority"])kept[id]=$(id).value;
+function clear(){contractDate="";contractNumber="";const kept={};if(inviteToken)for(const id of ["car","model","vin","plate","sts","daily","weekly","authority"])kept[id]=$(id).value;
  $("registration-address").value="";$("country").value="RUS";$("doc-type").value="ru-internal";configureDocument();$("mrz-text").value="";resetSign();generation++;try{sessionStorage.removeItem("fa-ocr-running");}catch(_){}if(worker){worker.terminate().catch(()=>{});worker=null;}busy=false;for(const el of document.querySelectorAll("input"))el.value="";for(const [id,value] of Object.entries(kept))$(id).value=value;$("photo").disabled=false;$("scan").disabled=true;$("output").textContent="";$("print").disabled=true;dates();selectedSummary();showStage("identity-step",false);setStatus("Данные удалены из этой страницы.");}
 $("clear").onclick=clear;
 $("sample").onclick=()=>{clear();for(const [id,value] of Object.entries({name:"ТЕСТОВ ТЕСТ ТЕСТОВИЧ",series:"1234",number:"567890",phone:""}))$(id).value=value;if(inviteCar)$("car").value=inviteCar;setStatus("Подставлены вымышленные реквизиты. Проверьте и сформируйте договор.");};
