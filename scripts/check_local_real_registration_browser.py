@@ -11,6 +11,7 @@ import fleetai.auth_models # register authentication tables
 from dashboard.app import create_app
 from fleetai import routes
 
+operational=os.environ.get("CHECK_OPERATIONAL_ID_ONLY")=="1"
 with tempfile.TemporaryDirectory() as root:
     tmp=Path(root); db_url="sqlite:///"+str(tmp/"synthetic.sqlite")
     engine=create_engine(db_url); Base.metadata.create_all(engine)
@@ -23,7 +24,7 @@ with tempfile.TemporaryDirectory() as root:
     sock=socket.socket();sock.bind(("127.0.0.1",0));port=sock.getsockname()[1];sock.close()
     origin=f"https://127.0.0.1:{port}"
     app=create_app({"TESTING":True,"SECRET_KEY":"x"*40,"DATABASE_URL":db_url,"PUBLIC_URL":origin,
-                    "LOCAL_SIGNING_READY":True,"LOCAL_SIGNING_REGION":"RU","LOCAL_SIGNING_RULES_APPROVED":True,"LOCAL_SIGNING_SINGLE_WORKER":True,
+                    "LOCAL_SIGNING_READY":not operational,"LOCAL_SIGNING_REGION":"US" if operational else "RU","LOCAL_SIGNING_RULES_APPROVED":not operational,"LOCAL_SIGNING_SINGLE_WORKER":True,"LOCAL_OPERATIONAL_READY":operational,
                     "WIALON_FETCH":lambda:([],None),"TBANK_READY":True})
     server=make_server("127.0.0.1",port,app,threaded=True,ssl_context="adhoc");threading.Thread(target=server.serve_forever,daemon=True).start()
     try:
@@ -40,12 +41,19 @@ with tempfile.TemporaryDirectory() as root:
             driver.locator("#prepare").click();driver.locator("#continue-sign").click()
             owner.goto(origin+"/contract-local/owner");owner.locator("#challenge").fill(driver.locator("#challenge").input_value())
             owner.locator("#original").check();owner.locator("#approved").check()
-            owner.locator("#assignment-name").fill("Служебный тест 897");owner.locator("#assignment-approve").check()
+            if operational:owner.locator("#assignment-name").wait_for(state="hidden");assert owner.locator("#assignment-name").is_disabled()
+            else:owner.locator("#assignment-name").fill("Служебный тест 897")
+            owner.locator("#assignment-approve").check()
             owner.locator("#issue").click();owner.locator("#code").get_by_text(__import__("re").compile(r"^\d{8}$")).wait_for()
             driver.locator("#sign-code").fill(owner.locator("#code").inner_text());driver.locator("#sign-accept").check();driver.locator("#sign-confirm").click()
             driver.locator("#signed-step").wait_for()
             with engine.connect() as c:
                 assert c.execute(text("SELECT driver,status FROM cars WHERE code='897'")).one()==("", "Свободна")
+            if operational:
+                assert not driver.locator("#photoact-link").is_visible()
+                with driver.expect_download() as save:
+                    driver.locator("#download-pdf").click()
+                assert save.value.suggested_filename.endswith(".pdf")
             driver.locator("#photoact-link").click();driver.locator("#mileage").fill("12345");driver.locator("#fuel").select_option("1/2")
             for i,slot in enumerate(["front","rear","left","right","dash","interior","trunk"]):
                 img=Image.new("RGB",(640,420),(40+i*20,80,100));ImageDraw.Draw(img).text((20,20),"SYNTHETIC "+slot,fill="white")
@@ -54,13 +62,20 @@ with tempfile.TemporaryDirectory() as root:
             driver.locator("#generate").click();driver.locator("#completed-status").wait_for()
             assert not driver.locator("#signing").is_visible()
             assert driver.locator("#demo-cabinet").get_attribute("href").startswith(origin+"/d#token=")
+            if operational:
+                assert not driver.locator("#demo-cabinet").is_visible()
+                with driver.expect_download() as save:
+                    driver.locator("#download-pdf").click()
+                assert save.value.suggested_filename.endswith(".pdf")
             with driver.expect_response(lambda r:r.url.endswith("/api/d/me") and r.ok) as response:
                 driver.locator("#demo-cabinet").click()
             assert response.value.json()["car"]["code"]=="897" and response.value.json()["pay_ready"] is True
             with engine.connect() as c:
-                assert c.execute(text("SELECT driver,status,daily_rent,weekly_payment FROM cars WHERE code='897'")).one()==("Служебный тест 897","Работает",1857,13000)
+                name,status,daily,weekly=c.execute(text("SELECT driver,status,daily_rent,weekly_payment FROM cars WHERE code='897'")).one()
+                assert (status,daily,weekly)==("Работает",1857,13000)
+                assert __import__("re").fullmatch(r"Водитель-[0-9A-F]{12}",name) if operational else name=="Служебный тест 897"
                 assert c.execute(text("SELECT COUNT(*) FROM driver_wallet_transactions WHERE car_code='897' AND comment LIKE 'V7_START:%'")).scalar()==1
             assert not any("ТЕСТОВ" in body or "567890" in body or "data:image" in body for body in bodies)
             browser.close()
-            print("PASS: real-mode isolated browser: one contract code, photo checklist, actual cabinet login, unchanged tariffs")
+            print("PASS: "+("ID-only operational" if operational else "real-mode")+" isolated browser: one contract code, photo checklist, actual cabinet login, unchanged tariffs")
     finally:server.shutdown()

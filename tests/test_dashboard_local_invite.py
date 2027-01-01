@@ -205,3 +205,44 @@ def test_real_photoact_is_disabled_without_verified_region(fin_dash):
     d=app.test_client()
     assert d.get("/contract-local/signing-status",base_url=BASE).json["preview"]
     assert d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":"A"*32,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True}).status_code==503
+
+OPERATIONAL=dict(LOCAL_SIGNING_REGION="US",LOCAL_SIGNING_READY=False,LOCAL_SIGNING_RULES_APPROVED=False,
+                 LOCAL_SIGNING_SINGLE_WORKER=True,LOCAL_OPERATIONAL_READY=True,LOCAL_SIGNING_PREVIEW=True)
+
+def test_operational_release_only_opaque_id_and_no_legal_attestation(fin_dash):
+    eng=create_engine(fin_dash.engine_url)
+    with eng.begin() as s:
+        s.execute(text("UPDATE cars SET driver='', status='Свободна', daily_rent=1857, weekly_payment=13000, driver_deposit=0 WHERE code='897'"))
+    app=make_app(fin_dash.engine_url,**OPERATIONAL);d=app.test_client();o=app.test_client();login(o)
+    status=d.get("/contract-local/signing-status",base_url=BASE).json
+    assert status["operational"] and not status["preview"] and status["rules"]=="fleetai-local-operational-code-v1"
+    assert app.config["LOCAL_SIGNING_REGION"]=="US" and not app.config["LOCAL_SIGNING_RULES_APPROVED"]
+    assert d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":"A"*32,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True}).status_code==409
+    row=d.get("/contract-local/catalog",base_url=BASE).json["cars"][0]
+    selection=d.post("/contract-local/select-car",base_url=BASE,headers=ORIGIN,json={"id":row["id"]}).json
+    token=selection["invite"]
+    data={"digest":"a"*64,"nonce":"2"*32,"originals_checked":True,"approved_document":True,"rules":status["rules"],"invite":token,"purpose":"contract",
+          "assignment_name":"Synthetic personally identifiable name","assignment_approved":True}
+    assert o.post("/contract-local/owner/issue",base_url=BASE,headers=csrf_headers(o),json=data).status_code==400
+    assert o.post("/contract-local/owner/issue",base_url=BASE,headers=csrf_headers(o),json={**data,"assignment_name":"","passport":"1234"}).status_code==400
+    issue_code=o.post("/contract-local/owner/issue",base_url=BASE,headers=csrf_headers(o),json={**data,"assignment_name":""})
+    assert issue_code.status_code==200
+    confirmation=confirm(d,token,"contract","2"*32,status["rules"],issue_code.json["code"])
+    assert confirmation.json["receipt"]["kind"]=="operational-local-code-confirmation"
+    assert o.post("/contract-local/owner/verify",base_url=BASE,headers=csrf_headers(o),json={"digest":"a"*64,"receipt":confirmation.json["receipt"]}).json["valid"]
+    with eng.connect() as c:assert c.execute(text("SELECT driver FROM cars WHERE code='897'")).scalar()==""
+    resp=d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":token,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True})
+    assert resp.status_code==200
+    assert resp.json["receipt"]["kind"]=="operational-driver-photo-check"
+    with eng.connect() as c:
+        name,status,daily,weekly=c.execute(text("SELECT driver,status,daily_rent,weekly_payment FROM cars WHERE code='897'")).one()
+        assert __import__("re").fullmatch(r"Водитель-[0-9A-F]{12}",name) and status=="Работает" and (daily,weekly)==(1857,13000)
+        assert c.execute(text("SELECT COUNT(*) FROM driver_wallet_transactions WHERE car_code='897' AND driver_name=:n AND comment LIKE 'V7_START:%'"),{"n":name}).scalar()==1
+    assert d.post("/d/login",base_url=BASE,headers=ORIGIN,json={"ticket":resp.json["cabinet_url"].split("#token=")[1]}).status_code==200
+    assert d.get("/api/d/me",base_url=BASE).json["car"]["code"]=="897"
+
+def test_operational_release_requires_single_worker(fin_dash):
+    app=make_app(fin_dash.engine_url,**{**OPERATIONAL,"LOCAL_SIGNING_SINGLE_WORKER":False})
+    d=app.test_client()
+    assert d.get("/contract-local/signing-status",base_url=BASE).json["preview"]
+    assert d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":"A"*32,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True}).status_code==503

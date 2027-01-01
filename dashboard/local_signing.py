@@ -13,6 +13,7 @@ import threading
 import time
 from flask import abort, jsonify, request, send_file, session
 from werkzeug.exceptions import HTTPException
+from .local_mode import modes
 
 HEX64=re.compile(r"^[0-9a-f]{64}$")
 KEY=re.compile(r"^[0-9a-f]{32}$")
@@ -25,12 +26,10 @@ RULESET="fleetai-in-person-code-v1"
 def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=None):
     pending={}
     lock=threading.Lock()
-    real=bool(app.config.get("LOCAL_SIGNING_READY") and app.config.get("LOCAL_SIGNING_REGION")=="RU"
-                 and app.config.get("LOCAL_SIGNING_RULES_APPROVED") and app.config.get("LOCAL_SIGNING_SINGLE_WORKER"))
-    preview=bool(app.config.get("LOCAL_SIGNING_PREVIEW")) and not real
+    legal,operational,real,preview=modes(app.config)
     enabled=real or preview
-    active_rules=RULESET if real else "fleetai-preview-code-v1"
-    evidence_kind="in-person-code-evidence" if real else "test-only-not-signature"
+    active_rules=RULESET if legal else "fleetai-local-operational-code-v1" if operational else "fleetai-preview-code-v1"
+    evidence_kind="in-person-code-evidence" if legal else "operational-local-code-confirmation" if operational else "test-only-not-signature"
     # Domain separate from session tokens. Stable secret is needed for verifying exported proof.
     secret=app.config["SECRET_KEY"]
     if isinstance(secret,str):
@@ -60,7 +59,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
     @app.get("/contract-local/signing-status")
     def local_sign_status():
         if request.query_string: abort(400)
-        return jsonify(ready=enabled, rules=active_rules, preview=preview)
+        return jsonify(ready=enabled, rules=active_rules, preview=preview, operational=operational)
     @app.get("/contract-local/owner")
     def local_sign_owner():
         api_owner()
@@ -69,13 +68,14 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
     def local_sign_session():
         api_owner()
         if request.query_string: abort(400)
-        return jsonify(ready=enabled,csrf=session.get("csrf",""),rules=active_rules,preview=preview)
+        return jsonify(ready=enabled,csrf=session.get("csrf",""),rules=active_rules,preview=preview,operational=operational)
     @app.post("/contract-local/owner/issue")
     def local_sign_issue():
         ready();write_guard()
         owner=api_owner()
         b=body(("digest","nonce","originals_checked","approved_document","rules"),("assignment_name","assignment_approved"))
         d,n=challenge(b)
+        if operational and (not b.get("invite") or b.get("purpose")!="contract"):abort(400)
         car_code=None
         if "invite" in b:
             if invites is None:abort(400)
@@ -103,6 +103,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
         ready()
         b=body(("digest","nonce","code","accepted_document","rules"))
         d,n=challenge(b)
+        if operational and (not b.get("invite") or b.get("purpose")!="contract"):abort(400)
         if not isinstance(b["code"],str) or not CODE.fullmatch(b["code"]) or b["accepted_document"] is not True or b["rules"]!=active_rules:
             abort(400)
         now=int(time.time())
@@ -154,7 +155,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
             if error.code==409:return jsonify(ok=False,message="Выдача приостановлена: владелец должен проверить доступность машины, тариф и предыдущий расчёт."),409
             raise
         receipt={"v":1,"digest":d,"nonce":nonce,"owner_ref":mac(["owner",owner]),"owner_confirmed_at":contract_at,
-                 "driver_confirmed_at":at,"rules":active_rules,"kind":"driver-photo-check-evidence"}
+                 "driver_confirmed_at":at,"rules":active_rules,"kind":"operational-driver-photo-check" if operational else "driver-photo-check-evidence"}
         receipt["proof"]=mac(receipt)
         return jsonify(receipt=receipt,cabinet_url=cabinet)
 
@@ -170,5 +171,5 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
         if not isinstance(r,dict) or set(r)!=fields or not isinstance(r["proof"],str): abort(400)
         expected=mac({k:v for k,v in r.items() if k!="proof"})
         ok=(hmac.compare_digest(expected,r["proof"]) and r["digest"]==b["digest"]
-            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==active_rules and (r["kind"]==evidence_kind or (preview and r["kind"]=="test-only-photo-check") or (real and r["kind"]=="driver-photo-check-evidence")))
+            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==active_rules and (r["kind"]==evidence_kind or (preview and r["kind"]=="test-only-photo-check") or (legal and r["kind"]=="driver-photo-check-evidence") or (operational and r["kind"]=="operational-driver-photo-check")))
         return jsonify(valid=ok)

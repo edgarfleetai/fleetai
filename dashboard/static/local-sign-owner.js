@@ -1,16 +1,16 @@
 (()=>{
-"use strict";const $=id=>document.getElementById(id);let csrf="",rules="",enabled=false,previewMode=false;
+"use strict";const $=id=>document.getElementById(id);let csrf="",rules="",enabled=false,previewMode=false,operationalMode=false;
 async function api(url,body){
  const r=await fetch(url,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json","X-CSRF":csrf}:{},credentials:"same-origin",cache:"no-store",body:body?JSON.stringify(body):undefined});
  if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.message||"Операция недоступна или срок кода истёк.");}return r.json();
 }
 async function sha(text){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");}
-api("/contract-local/owner/session").then(j=>{csrf=j.csrf;rules=j.rules;enabled=j.ready;previewMode=j.preview;$("assignment-options").hidden=!(enabled&&!previewMode);$("issue").disabled=!enabled;$("verify").disabled=!enabled;$("status").textContent=enabled?(previewMode?"ТЕСТОВЫЙ РЕЖИМ: проверяйте только вымышленные данные. Код не является юридической подписью.":"Готово к подтверждению."):"Подписание ещё не разрешено для использования.";}).catch(e=>$("status").textContent=e.message);
+api("/contract-local/owner/session").then(j=>{csrf=j.csrf;rules=j.rules;enabled=j.ready;previewMode=j.preview;operationalMode=Boolean(j.operational);$("assignment-options").hidden=!(enabled&&!previewMode);$("assignment-name-label").hidden=operationalMode;$("assignment-name").disabled=operationalMode;if(operationalMode)$("assignment-note").textContent="Служебный ID создаётся автоматически. Не вводите ФИО, паспорт, адрес или телефон водителя на сервере.";$("issue").disabled=!enabled;$("verify").disabled=!enabled;$("status").textContent=enabled?(previewMode?"ТЕСТОВЫЙ РЕЖИМ: проверяйте только вымышленные данные. Код не является юридической подписью.":operationalMode?"Рабочий режим. Проверьте согласованный договор и оригинал, примите экземпляр. Код подтверждает версию, но не гарантирует юридическую силу электронной подписи.":"Готово к подтверждению."):"Подписание ещё не разрешено для использования.";}).catch(e=>$("status").textContent=e.message);
 $("issue").onclick=async()=>{
  if(!enabled)return;
  const m=$("challenge").value.trim().match(/^([a-f0-9]{32})\.([a-f0-9]{64})(?:\.([A-Za-z0-9_-]{32})\.(contract|handover))?$/);
  if(!m||!$("original").checked||!$("approved").checked){$("status").textContent="Сверьте номер, оригинал и документ.";return;}
- const name=$("assignment-name").value.trim(),approve=$("assignment-approve").checked;
+ const name=operationalMode?"":$("assignment-name").value.trim(),approve=$("assignment-approve").checked;
  if(!previewMode&&(name||approve)&&(!m[3]||m[4]!=="contract"||!approve)){$("status").textContent="Подтвердите назначение только для договора.";return;}
  const assignment=!previewMode&&approve?{assignment_name:name,assignment_approved:true}:{};
  $("issue").disabled=true;$("code").textContent="";
@@ -39,7 +39,7 @@ $("verify").onclick=async()=>{
  else{
   const r=await api("/contract-local/owner/verify",{digest:await sha(j.document),receipt:j.receipt});
   if(!r.valid)throw Error("Документ изменён или квитанция недействительна.");
-  $("result").textContent=j.receipt.kind==="driver-photo-check-evidence"?"Фотоконтроль подтверждён водителем, целостность проверена. Владелец отдельно фотоакт не подписывал.":previewMode?"Учебная квитанция и целостность проверены. Это не юридически подписанный документ.":"Целостность документа, квитанция и вложения подтверждены. Сохраните экземпляр защищённо.";
+  $("result").textContent=["driver-photo-check-evidence","operational-driver-photo-check"].includes(j.receipt.kind)?"Фотоконтроль подтверждён водителем, целостность проверена. Владелец отдельно фотоакт не подписывал.":previewMode?"Учебная квитанция и целостность проверены. Это не юридически подписанный документ.":operationalMode?"Целостность и подтверждение кодом проверены. Юридическая сила электронной подписи отдельно не заверена.":"Целостность документа, квитанция и вложения подтверждены. Сохраните экземпляр защищённо.";
  }
  $("document").textContent=j.document;
  if(act)for(const p of j.photos){const box=document.createElement("section"),title=document.createElement("p"),img=document.createElement("img");title.textContent=p.slot+" · "+p.captured_at;img.src=p.image;img.alt=p.slot;box.append(title,img);$("photos").append(box);}

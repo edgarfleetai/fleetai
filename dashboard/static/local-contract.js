@@ -109,8 +109,8 @@ for(const id of ["prephone","phone"]){
  input.addEventListener("blur",()=>{if(["+7","+"].includes(input.value))input.value="";});
 }
 let template="",worker=null,generation=0,busy=false,inviteToken="",inviteCar="",contractNumber="",contractDate="",publicSelection=false;
-let signingReady=false,previewMode=false,rules="",proof=null,lockedText="",challenge=null,signEpoch=0;
-const pdfExport=FleetPdf.exportControl($("download-pdf"),$("pdf-status"));
+let signingReady=false,previewMode=false,operationalMode=false,rules="",proof=null,lockedText="",challenge=null,signEpoch=0;
+const pdfExport=FleetPdf.exportControl($("download-pdf"),$("pdf-status"),()=>{if(operationalMode&&proof){$("photoact-link").hidden=false;$("download-pdf").classList.add("secondary");}});
 const stages=["registration-start","choose-car","identity-step","review-step","signing","signed-step"];
 const stageNames=["Начало","Автомобиль","Твои данные","Договор","Подтверждение","Договор готов"];
 function showStage(id,scroll=true){
@@ -135,7 +135,7 @@ const signApi=async(path,body)=>{
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async text=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))));
 function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("signed-step").hidden=true;$("continue-sign").disabled=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;pdfExport.clear();$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
-signApi("signing-status").then(j=>{signingReady=j.ready;previewMode=j.preview;rules=j.rules;$("preview-banner").hidden=!j.preview;if(j.ready&&!j.preview)$("sample").hidden=true;}).catch(()=>{});
+signApi("signing-status").then(j=>{signingReady=j.ready;previewMode=j.preview;operationalMode=Boolean(j.operational);rules=j.rules;$("preview-banner").hidden=!j.preview;$("operational-banner").hidden=!j.operational;if(j.ready&&!j.preview)$("sample").hidden=true;}).catch(()=>{});
 async function setChallenge(){
  resetSign();if(!signingReady)return;
  const epoch=signEpoch;
@@ -156,7 +156,7 @@ $("sign-confirm").onclick=async()=>{
  if(epoch!==signEpoch)return;
  proof=j.receipt;$("sign-status").textContent=previewMode?"Учебный код подтверждён. Это НЕ электронная подпись и не начало аренды.":"Подтверждение получено. Сохраните экземпляр и передайте владельцу лично. Это не запускает аренду.";
  $("download-signed").disabled=false;$("print").disabled=true;
- $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({invite:inviteToken,contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover",number:contractNumber}).toString();$("photoact-link").hidden=false;$("signed-status").textContent=previewMode?"Учебный код подтверждён. Договор юридически не подписан. Можно проверить следующий шаг.":"Сохрани экземпляр договора и продолжи к фотоконтролю.";showStage("signed-step");preparePdf();
+ $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({invite:inviteToken,contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover",number:contractNumber}).toString();$("photoact-link").hidden=operationalMode;if(operationalMode)$("download-pdf").classList.remove("secondary");$("signed-status").textContent=previewMode?"Учебный код подтверждён. Договор юридически не подписан. Можно проверить следующий шаг.":operationalMode?"Код подтвердил согласованную версию. Сохрани PDF и передай экземпляр владельцу: договор не хранится на сервере.":"Сохрани экземпляр договора и продолжи к фотоконтролю.";showStage("signed-step");preparePdf();
  }catch(e){if(epoch===signEpoch){$("sign-status").textContent=e.message;$("sign-confirm").disabled=false;}}
 };
 function preparePdf(){
@@ -342,6 +342,7 @@ $("prepare").onclick=()=>{
  "[из проверенного оригинала, только в подписанном экземпляре]":identity
  };
  let doc=template;for(const [k,v] of Object.entries(values))doc=doc.split(k).join(v);if(!internal)doc=doc.replace("Серия и номер паспорта арендатора:","Документ, удостоверяющий личность арендатора:").replace("ФИО и серия и номер паспорта Арендатора","ФИО и реквизиты документа Арендатора");
+ if(operationalMode)doc="РАБОЧИЙ ЭКЗЕМПЛЯР ДЛЯ СОГЛАСОВАНИЯ. Подтверждение кодом фиксирует согласованную версию; юридическая сила электронной подписи зависит от согласованных правил.\n\n"+doc;
  if(previewMode)doc="УЧЕБНЫЙ ЭКЗЕМПЛЯР — НЕ ПОДПИСАННЫЙ ДОГОВОР\n\n"+doc;
  $("output").textContent=doc.replace(/^#{1,2} /gm,"").replace(/\*\*/g,"");
  $("print").disabled=false;setStatus("Черновик готов. Он не подписан, аренда не началась.");
