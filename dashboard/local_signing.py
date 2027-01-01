@@ -118,6 +118,21 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
                      "driver_confirmed_at":now,"rules":active_rules,"kind":evidence_kind}
             receipt["proof"]=mac(receipt)
         return jsonify(receipt=receipt,cabinet_url=cabinet_url)
+    @app.post("/contract-local/preview-photoact")
+    def local_preview_photoact():
+        # This is explicit driver checklist confirmation, not a second legal
+        # signature or proof that the owner reviewed the car photos.
+        if not preview or real or invites is None:abort(503)
+        b=body(("digest","invite","contract_nonce","accepted_document"))
+        if set(b)!={"digest","invite","contract_nonce","accepted_document"}:abort(400)
+        d=b["digest"];n=b["contract_nonce"]
+        if not isinstance(d,str) or not HEX64.fullmatch(d) or not isinstance(n,str) or not KEY.fullmatch(n) or b["accepted_document"] is not True:abort(400)
+        owner,contract_at,nonce,at=invites.complete_preview_photoact(b["invite"],n,d)
+        receipt={"v":1,"digest":d,"nonce":nonce,"owner_ref":mac(["owner",owner]),"owner_confirmed_at":contract_at,
+                 "driver_confirmed_at":at,"rules":active_rules,"kind":"test-only-photo-check"}
+        receipt["proof"]=mac(receipt)
+        return jsonify(receipt=receipt,cabinet_url="/d/demo#cabinet")
+
     @app.post("/contract-local/owner/verify")
     def local_sign_verify():
         ready();write_guard()
@@ -130,5 +145,5 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
         if not isinstance(r,dict) or set(r)!=fields or not isinstance(r["proof"],str): abort(400)
         expected=mac({k:v for k,v in r.items() if k!="proof"})
         ok=(hmac.compare_digest(expected,r["proof"]) and r["digest"]==b["digest"]
-            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==active_rules and r["kind"]==evidence_kind)
+            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==active_rules and (r["kind"]==evidence_kind or (preview and r["kind"]=="test-only-photo-check")))
         return jsonify(valid=ok)

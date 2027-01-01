@@ -71,6 +71,32 @@ def test_generic_preview_catalog_selects_car_and_completes_without_ledger(fin_da
     assert confirm(d,token,"handover","3"*32,rules,response.json["code"]).json["cabinet_url"]=="/d/demo#cabinet"
     assert count(eng,"driver_wallet_transactions")==wallet and count(eng,"auth_driver_tickets")==tickets
 
+def test_preview_photoact_needs_only_confirmed_contract_and_preserves_receipt(fin_dash):
+    app,o,d,token,rules=setup(fin_dash,{"LOCAL_SIGNING_PREVIEW":True},"621")
+    eng=create_engine(fin_dash.engine_url);wallet=count(eng,"driver_wallet_transactions");tickets=count(eng,"auth_driver_tickets")
+    url="/contract-local/preview-photoact"
+    data={"digest":"f"*64,"invite":token,"contract_nonce":"2"*32,"accepted_document":True}
+    def complete(data):return d.post(url,base_url=BASE,headers=ORIGIN,json=data)
+    assert complete(data).status_code==409
+    c=issue(o,token,"contract","2"*32,rules).json["code"]
+    assert confirm(d,token,"contract","2"*32,rules,c).status_code==200
+    assert complete({**data,"contract_nonce":"3"*32}).status_code==409
+    assert complete({**data,"accepted_document":False}).status_code==400
+    assert complete({**data,"photo":"not allowed"}).status_code==400
+    result=complete(data);assert result.status_code==200
+    receipt=result.json["receipt"]
+    assert result.json["cabinet_url"]=="/d/demo#cabinet" and receipt["kind"]=="test-only-photo-check"
+    assert o.post("/contract-local/owner/verify",base_url=BASE,headers=csrf_headers(o),json={"digest":data["digest"],"receipt":receipt}).json["valid"]
+    assert complete(data).json==result.json  # retry is idempotent
+    assert complete({**data,"digest":"e"*64}).status_code==409
+    assert count(eng,"driver_wallet_transactions")==wallet and count(eng,"auth_driver_tickets")==tickets
+
+def test_photoact_without_second_code_cannot_open_real_cabinet(fin_dash):
+    app,o,d,token,rules=setup(fin_dash,REAL,"621")
+    c=issue(o,token,"contract","2"*32,rules).json["code"]
+    assert confirm(d,token,"contract","2"*32,rules,c).status_code==200
+    assert d.post("/contract-local/preview-photoact",base_url=BASE,headers=ORIGIN,json={"digest":"f"*64,"invite":token,"contract_nonce":"2"*32,"accepted_document":True}).status_code==503
+
 def test_real_catalog_filters_nonfree_and_reserves_one_selection(fin_dash):
     eng=create_engine(fin_dash.engine_url)
     with eng.begin() as s:s.execute(text("UPDATE cars SET driver='', status='Свободна', daily_rent=1857 WHERE code='897'"))

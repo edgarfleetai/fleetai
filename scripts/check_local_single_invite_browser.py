@@ -25,6 +25,9 @@ class PreviewInvite:
   self.validate(raw,owner,purpose)
   if purpose=="contract":self.contract=nonce;return None
   self.completed=True;return "/d/demo#cabinet"
+ def complete_preview_photoact(self,raw,contract_nonce,digest):
+  assert raw=="A"*32 and self.contract==contract_nonce and not self.completed
+  self.completed=True;return "synthetic-owner",1234567890,"c"*32,1234567891
 inv=PreviewInvite()
 @app.post("/contract-local/invite-context")
 def ctx():
@@ -73,11 +76,12 @@ with sync_playwright() as pw:
    f=Path(t)/(slot+".jpg");image.save(f)
    d.locator("#photo-"+slot).set_input_files(str(f))
   d.locator("#count").get_by_text(__import__("re").compile("7/7")).wait_for()
-  d.locator("#generate").click();d.locator("#challenge").wait_for()
-  o.locator("#challenge").fill(d.locator("#challenge").input_value());o.locator("#original").check();o.locator("#approved").check();o.locator("#issue").click()
-  o.locator("#code").get_by_text(__import__("re").compile(r"^\d{8}$")).wait_for()
-  d.locator("#code").fill(o.locator("#code").inner_text());d.locator("#accept").check();d.locator("#confirm").click()
-  d.locator("#sign-status").get_by_text(__import__("re").compile("Учебный код подтверждён")).wait_for()
+  d.locator("#generate").click()
+  d.locator("#completed-status").wait_for()
+  assert not d.locator("#signing").is_visible()
+  assert d.locator("#demo-cabinet").is_visible()
+  assert d.locator("#generate").is_disabled()
+  assert "Фотоконтроль завершён" in d.locator("#completed-status").inner_text()
   with d.expect_download() as download: d.locator("details").filter(has=d.locator("#download")).locator("summary").click();d.locator("#download").click()
   path=Path(t)/"act.json";download.value.save_as(path)
   o.locator("#signed-file").set_input_files(str(path));o.locator("#verify").click()
@@ -90,10 +94,9 @@ with sync_playwright() as pw:
   o.locator("#signed-file").set_input_files(str(tamper));o.locator("#verify").click()
   o.locator("#result").get_by_text(__import__("re").compile("Фото не соответствует")).wait_for()
   assert not any("data:image" in body for body in bodies)
- if d.locator("#act-meta").get_attribute("open") is None:d.locator("#act-meta summary").click()
- d.locator("#kind").select_option("return")
- assert d.locator("#output").inner_text()=="" # changing handover to return invalidates the signed copy
- print("PASS: one invitation, contract code, photoact code, direct cabinet link and tampered attachment rejection.")
+  assert sum(1 for body in bodies if '"code":' in body)==1
+ assert d.locator("#kind").is_disabled() # confirmed preview cannot change its photo evidence
+ print("PASS: one contract code, driver-only photo checklist confirmation, direct cabinet and tamper rejection.")
  assert not any("ТЕСТОВ" in s or "567890" in s for s in bodies)
  print("PASS: owner issues code, driver confirms exact document, local download and owner verification; no passport text in network")
  browser.close()

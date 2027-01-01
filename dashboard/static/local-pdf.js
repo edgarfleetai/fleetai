@@ -54,13 +54,13 @@ async function create(documentText,receipt,photos=[]){
   for(const line of lines){if(y+step>BOTTOM)next();p.ctx.font=font;p.ctx.fillStyle="#161c19";p.ctx.fillText(line,M,y);y+=step;}
   y+=heading?9:5;
  }
- if(receipt?.kind==="test-only-not-signature")paragraph("УЧЕБНЫЙ ЭКЗЕМПЛЯР — НЕ ЮРИДИЧЕСКАЯ ПОДПИСЬ",true);
+ if(receipt?.kind==="test-only-not-signature"||receipt?.kind==="test-only-photo-check")paragraph("УЧЕБНЫЙ ЭКЗЕМПЛЯР — НЕ ЮРИДИЧЕСКАЯ ПОДПИСЬ",true);
  else if(!receipt)paragraph("ЧЕРНОВИК — НЕ ПОДТВЕРЖДЁН",true);
  for(const line of documentText.split("\n")){if(!line.trim()){y+=12;continue;}paragraph(line,/^(#{1,6}\s|\*\*|АКТ [А-Я])/.test(line));}
  if(receipt){
   paragraph("Квитанция подтверждения",true);
-  paragraph(receipt.kind==="test-only-not-signature"?"Учебный код подтверждён. Документ юридически не подписан.":"Подтверждение одноразовым кодом получено.");
-  paragraph("Подтверждение владельца: "+formatTime(receipt.owner_confirmed_at));
+  paragraph(receipt.kind==="test-only-photo-check"?"Водитель подтвердил фотоконтроль. Владелец отдельно фотоакт не подписывал.":receipt.kind==="test-only-not-signature"?"Учебный код подтверждён. Документ юридически не подписан.":"Подтверждение одноразовым кодом получено.");
+  paragraph((receipt.kind==="test-only-photo-check"?"Ранее подтверждённый договор: ":"Подтверждение владельца: ")+formatTime(receipt.owner_confirmed_at));
   paragraph("Подтверждение водителя: "+formatTime(receipt.driver_confirmed_at));
   paragraph("Номер: "+receipt.nonce);
   paragraph("Контрольная сумма SHA-256: "+receipt.digest);
@@ -82,6 +82,42 @@ async function create(documentText,receipt,photos=[]){
  }
  pages.push(jpeg(p.canvas));return buildPdf(pages);
 }
-function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
-window.FleetPdf={create,download};
+function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.target="_blank";a.rel="noopener noreferrer";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+async function save(blob,name){
+ // This must be called directly from a click, with a prebuilt PDF.
+ const file=new File([blob],name,{type:blob.type});
+ if(typeof navigator.share==="function"&&typeof navigator.canShare==="function"&&navigator.canShare({files:[file]})){
+  try{await navigator.share({files:[file]});return "share";}catch(e){if(e.name==="AbortError")return "cancel";throw e;}
+ }
+ download(blob,name);return "download";
+}
+function exportControl(button,status){
+ let version=0,cached=null,pending=null;
+ const clear=()=>{version++;cached=null;pending=null;button.disabled=true;status.textContent="";};
+ async function prepare(doc,receipt,photos,name){
+  clear();const v=version;status.textContent="Готовим PDF…";
+  try{pending=create(doc,receipt,photos);const blob=await pending;
+   if(v!==version)return;cached={blob,name};status.textContent="PDF готов к сохранению.";button.disabled=false;
+  }catch(_){if(v===version){status.textContent="Не удалось сформировать PDF. Попробуйте ещё раз.";button.disabled=false;}}
+  finally{if(v===version)pending=null;}
+ }
+ async function click(retry){
+  if(!cached){await retry();return;}
+  const v=version,{blob,name}=cached;button.disabled=true;
+  try{
+   const result=await save(blob,name);
+   if(v!==version)return;
+   status.textContent=result==="cancel"?"Сохранение отменено. Можно повторить.":result==="share"?"Можно продолжить регистрацию.":"PDF в загрузках или отдельной вкладке. Регистрация остаётся открытой.";
+  }catch(_){
+   if(v===version){
+    status.textContent="Не удалось открыть меню сохранения. Нажмите ещё раз или откройте PDF отдельно.";
+    const a=document.createElement("button");a.type="button";a.className="secondary";a.textContent="Открыть PDF в отдельной вкладке";
+    a.onclick=()=>{if(v===version&&cached)download(blob,name);};
+    status.append(a);
+   }
+  }finally{if(v===version)button.disabled=false;}
+ }
+ return {clear,prepare,click};
+}
+window.FleetPdf={create,download,save,exportControl};
 })();

@@ -25,6 +25,9 @@ class PreviewInvite:
   self.validate(raw,owner,purpose)
   if purpose=="contract":self.contract=nonce;return None
   self.completed=True;return "/d/demo#cabinet"
+ def complete_preview_photoact(self,raw,contract_nonce,digest):
+  assert raw=="A"*32 and self.contract==contract_nonce and not self.completed
+  self.completed=True;return "synthetic-owner",1234567890,"c"*32,1234567891
 inv=PreviewInvite()
 @app.get("/contract-local/catalog")
 def catalog():
@@ -51,7 +54,11 @@ with sync_playwright() as pw:
  d.on("request",lambda r:bodies.append(r.post_data or ""))
  d.goto(url+"/contract-local")
  assert d.locator("#registration-start").is_visible() and not d.locator("#choose-car").is_visible()
- d.locator("#prephone").fill("+79000000000")
+ d.locator("#prephone").press_sequentially("9000000000")
+ assert d.locator("#prephone").input_value()=="+7 (900) 000-00-00"
+ d.locator("#prephone").fill("89000000000");assert d.locator("#prephone").input_value()=="+7 (900) 000-00-00"
+ d.locator("#prephone").fill("+998900000000");assert d.locator("#prephone").input_value()=="+998900000000"
+ d.locator("#prephone").fill("9000000000")
  d.locator("#begin-registration").click()
  d.locator("#catalog-list button").click()
  d.locator("#identity-step").wait_for()
@@ -62,8 +69,14 @@ with sync_playwright() as pw:
  assert d.locator("#daily").input_value()=="1800"
  d.locator("#prepare").click()
  assert d.locator("#review-step").is_visible() and not d.locator("#identity-step").is_visible() and not d.locator("#signing").is_visible()
+ contract=d.locator("#output").inner_text()
+ today=d.evaluate("new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())")
+ number=__import__("re").search(r"КП-\d{8}-[A-F0-9]{10}",contract)[0]
+ assert number.startswith("КП-"+today.replace("-","")) and ".".join(today.split("-")[::-1]) in contract
+ assert contract.count(number)==3 and "№ ______" not in contract
+ assert "+7 (900) 000-00-00" in contract
  d.locator("#edit-data").click();assert d.locator("#name").input_value()=="ТЕСТОВ ТЕСТ ТЕСТОВИЧ"
- d.locator("#prepare").click();d.locator("#continue-sign").click()
+ d.locator("#prepare").click();assert number in d.locator("#output").inner_text();d.locator("#continue-sign").click()
  assert d.locator("#signing").is_visible() and not d.locator("#review-step").is_visible()
  d.locator("#challenge").wait_for()
  challenge=d.locator("#challenge").input_value();assert challenge.endswith("."+"A"*32+".contract")
@@ -82,6 +95,22 @@ with sync_playwright() as pw:
   assert pdf.read_bytes().startswith(b"%PDF-1.4")
   info=subprocess.check_output(["pdfinfo",str(pdf)],text=True)
   assert "A4" in info and int(__import__("re").search(r"Pages:\s+(\d+)",info)[1])>=2
+ # Simulate the native iPhone share interface: direct file, cancel, and retry
+ # must preserve the current registration screen and contract unchanged.
+ d.evaluate("""() => {
+  Object.defineProperty(navigator,'canShare',{configurable:true,value:({files})=>files.length===1 && files[0].type==='application/pdf'});
+  Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{
+   window.sharedFile=files[0].name;
+   if(!window.shareRetried){window.shareRetried=true;throw new DOMException('cancelled','AbortError');}
+  }});
+ }""")
+ original_url=d.url
+ d.locator("#download-pdf").click();d.locator("#pdf-status").get_by_text(__import__("re").compile("Сохранение отменено")).wait_for()
+ assert d.url==original_url and d.locator("#signed-step").is_visible()
+ d.locator("#download-pdf").click();d.locator("#pdf-status").get_by_text(__import__("re").compile("Можно продолжить")).wait_for()
+ assert d.url==original_url and d.locator("#photoact-link").is_visible()
+ assert d.evaluate("window.sharedFile").endswith(".pdf")
+ d.evaluate("delete navigator.share;delete navigator.canShare")
  with d.expect_download() as download:
   d.locator("details").filter(has=d.locator("#download-signed")).locator("summary").click();d.locator("#download-signed").click()
  with tempfile.TemporaryDirectory() as t:
@@ -101,11 +130,13 @@ with sync_playwright() as pw:
    f=Path(t)/(slot+".jpg");image.save(f)
    d.locator("#photo-"+slot).set_input_files(str(f))
   d.locator("#count").get_by_text(__import__("re").compile("7/7")).wait_for()
-  d.locator("#generate").click();d.locator("#challenge").wait_for()
-  o.locator("#challenge").fill(d.locator("#challenge").input_value());o.locator("#original").check();o.locator("#approved").check();o.locator("#issue").click()
-  o.locator("#code").get_by_text(__import__("re").compile(r"^\d{8}$")).wait_for()
-  d.locator("#code").fill(o.locator("#code").inner_text());d.locator("#accept").check();d.locator("#confirm").click()
-  d.locator("#sign-status").get_by_text(__import__("re").compile("Учебный код подтверждён")).wait_for()
+  d.locator("#generate").click()
+  d.locator("#completed-status").wait_for()
+  assert not d.locator("#signing").is_visible()
+  assert d.locator("#demo-cabinet").is_visible()
+  assert d.locator("#generate").is_disabled()
+  assert "Фотоконтроль завершён" in d.locator("#completed-status").inner_text()
+  assert number in d.locator("#output").inner_text()
   with d.expect_download() as pdf_download:
    d.locator("#download-pdf").click()
   pdf=Path(t)/"photoact.pdf";pdf_download.value.save_as(pdf)
@@ -124,10 +155,9 @@ with sync_playwright() as pw:
   o.locator("#signed-file").set_input_files(str(tamper));o.locator("#verify").click()
   o.locator("#result").get_by_text(__import__("re").compile("Фото не соответствует")).wait_for()
   assert not any("data:image" in body for body in bodies)
- if d.locator("#act-meta").get_attribute("open") is None:d.locator("#act-meta summary").click()
- d.locator("#kind").select_option("return")
- assert d.locator("#output").inner_text()=="" # changing handover to return invalidates the signed copy
- print("PASS: one invitation, contract code, photoact code, direct cabinet link and tampered attachment rejection.")
+  assert sum(1 for body in bodies if '"code":' in body)==1
+ assert d.locator("#kind").is_disabled() # confirmed preview cannot change its photo evidence
+ print("PASS: one contract code, driver-only photo checklist confirmation, direct cabinet and tamper rejection.")
  assert not any("ТЕСТОВ" in s or "567890" in s for s in bodies)
  print("PASS: owner issues code, driver confirms exact document, local download and owner verification; no passport text in network")
  browser.close()
