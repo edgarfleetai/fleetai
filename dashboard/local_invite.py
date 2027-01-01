@@ -1,0 +1,181 @@
+"""One owner-issued invitation from contract to the existing driver cabinet.
+
+Only temporary token state and the car's existing assignment are kept. No
+passport, contract text, photo, balance, rent or payment data is written.
+Preview invitations only open the demonstration cabinet. Real invitations
+require the already authorized signing configuration and an assigned driver.
+"""
+import hashlib
+import hmac
+import re
+import secrets
+import threading
+import time
+from flask import abort, jsonify, request
+from fleetai import auth
+from fleetai import db as fleet_db
+from fleetai.models import Car
+
+TOKEN=re.compile(r"^[A-Za-z0-9_-]{32}$")
+TTL=7200
+class Invitations:
+    def __init__(self, app, link_url):
+        self.real=bool(app.config.get("LOCAL_SIGNING_READY") and app.config.get("LOCAL_SIGNING_REGION")=="RU"
+            and app.config.get("LOCAL_SIGNING_RULES_APPROVED") and app.config.get("LOCAL_SIGNING_SINGLE_WORKER"))
+        self.preview=bool(app.config.get("LOCAL_SIGNING_PREVIEW")) and not self.real
+        self.link_url=link_url
+        self.key=app.config["SECRET_KEY"].encode() if isinstance(app.config["SECRET_KEY"],str) else app.config["SECRET_KEY"]
+        self.rows={}
+        self.lock=threading.RLock()
+    def _key(self, raw):
+        if not isinstance(raw,str) or not TOKEN.fullmatch(raw):abort(400)
+        return hashlib.sha256(raw.encode()).hexdigest()
+    def _purge(self):
+        now=time.time()
+        for k,r in list(self.rows.items()):
+            if r["expires"]<=now:self.rows.pop(k,None)
+    def _catalog_id(self,code):
+        return hmac.new(self.key,("catalog:"+code).encode(),hashlib.sha256).hexdigest()[:32]
+    def catalog(self):
+        if self.preview:
+            return [{"id":"demo-rio","model":"Kia Rio · 2020","daily":1857,"weekly":13000,"preview":True},
+                    {"id":"demo-solaris","model":"Hyundai Solaris · 2019","daily":1800,"weekly":12600,"preview":True},
+                    {"id":"demo-granta","model":"LADA Granta · 2023","daily":1500,"weekly":10500,"preview":True}]
+        if not self.real:abort(503)
+        from .data import RETIRED_CODES
+        from fleetai.routes import effective_daily_rent
+        with self.lock:
+            self._purge();reserved={r["car"] for r in self.rows.values() if r.get("public") and not r["completed"]}
+            with fleet_db.Session() as s:
+                cars=s.query(Car).filter(Car.status=="Свободна").all()
+                return [{"id":self._catalog_id(c.code),"model":" ".join(x for x in [c.brand,c.model,str(c.year or "")] if x),
+                         "daily":int(effective_daily_rent(c) or 0),"weekly":int(c.weekly_payment or 0),"preview":False}
+                        for c in cars if not (c.driver or "").strip() and c.code not in RETIRED_CODES and c.code not in reserved
+                        and int(effective_daily_rent(c) or 0)>0]
+    def select(self,item):
+        if not isinstance(item,str) or len(item)>64:abort(400)
+        if self.preview:
+            data={
+              "demo-rio":("DEMO-RIO","Kia Rio · 2020",1857,13000),
+              "demo-solaris":("DEMO-SOLARIS","Hyundai Solaris · 2019",1800,12600),
+              "demo-granta":("DEMO-GRANTA","LADA Granta · 2023",1500,10500)}
+            if item not in data:abort(404)
+            code,model,daily,weekly=data[item];raw=secrets.token_urlsafe(24)
+            with self.lock:
+                self._purge()
+                if len(self.rows)>=256:abort(429)
+                self.rows[self._key(raw)]={"owner":None,"car":code,"driver":"","epoch":0,"expires":time.time()+TTL,
+                  "contract":None,"completed":False,"public":True}
+            return {"invite":raw,"car":code,"model":model,"vin":"X0000000000000000","plate":"DEMO","sts":"DEMO",
+                    "daily":daily,"weekly":weekly,"authority":"Учебная машина","preview":True}
+        if not self.real:abort(503)
+        from .data import RETIRED_CODES
+        from fleetai.routes import FLEET_CONTRACT_VEHICLES,FLEET_CONTRACT_OWNERS,effective_daily_rent
+        with self.lock:
+            self._purge()
+            if len(self.rows)>=256:abort(429)
+            with fleet_db.Session() as s:
+                car=next((c for c in s.query(Car).filter(Car.status=="Свободна").all()
+                          if self._catalog_id(c.code)==item and c.code not in RETIRED_CODES and not (c.driver or "").strip()),None)
+                if not car:abort(409)
+                if any(r["car"]==car.code and r.get("public") and not r["completed"] for r in self.rows.values()):abort(409)
+                daily=int(effective_daily_rent(car) or 0)
+                if daily<=0:abort(409)
+                v=FLEET_CONTRACT_VEHICLES.get(car.code,{})
+                owner_info=FLEET_CONTRACT_OWNERS.get(car.code,("","Собственность",""))
+                # Only vehicle facts needed by this applicant's contract, not
+                # investor/previous driver identity, account or ledger.
+                result={"car":car.code,"model":" ".join(x for x in [v.get("car_make") or car.brand,v.get("car_model") or car.model,str(v.get("car_year") or car.year or "")] if x),
+                        "vin":v.get("car_vin",""),"plate":v.get("car_plate") or car.plate or "","sts":v.get("car_sts",""),
+                        "daily":daily,"weekly":int(car.weekly_payment or 0),"authority":owner_info[1],"preview":False}
+                raw=secrets.token_urlsafe(24);result["invite"]=raw
+                self.rows[self._key(raw)]={"owner":None,"car":car.code,"driver":"","epoch":auth._epoch(s,car.code),"expires":time.time()+1800,
+                  "contract":None,"completed":False,"public":True}
+                return result
+    def create(self, owner, code):
+        if not (self.real or self.preview):abort(503)
+        if not isinstance(code,str) or not code or len(code)>32 or code!=code.strip():abort(400)
+        with fleet_db.Session() as s:
+            car=s.query(Car).filter(Car.code==code).first()
+            if not car:abort(404)
+            if self.real and not car.driver:return None
+            epoch=auth._epoch(s,code)
+            driver=car.driver or ""
+        raw=secrets.token_urlsafe(24)
+        with self.lock:
+            self._purge()
+            if len(self.rows)>=256:abort(429)
+            self.rows[self._key(raw)]={"owner":owner,"car":code,"driver":driver,"epoch":epoch,"expires":time.time()+TTL,
+                                       "contract":None,"completed":False}
+        return raw
+    def context(self, raw):
+        with self.lock:
+            self._purge();r=self.rows.get(self._key(raw))
+            if not r or r["completed"]:abort(409)
+            return {"car_code":r["car"],"contract_nonce":r["contract"],"preview":self.preview}
+    def validate(self, raw, owner, purpose):
+        if purpose not in ("contract","handover"):abort(400)
+        with self.lock:
+            self._purge();r=self.rows.get(self._key(raw))
+            if not r or r["completed"] or r["owner"] not in (None,owner):abort(409)
+            if r["owner"] is None:r["owner"]=owner
+            if purpose=="contract" and r["contract"] is not None:abort(409)
+            if purpose=="handover" and r["contract"] is None:abort(409)
+            if purpose=="handover" and self.real and r.get("public") and not r["driver"]:
+                # Existing assignment is made by owner under the current
+                # dispatcher workflow before the handover signature. No
+                # financial or assignment writes occur in the registration.
+                with fleet_db.Session() as s:
+                    current=auth.lock_driver_assignment(s,r["car"])
+                    if not current or not current.driver:abort(409)
+                    r["driver"]=current.driver;r["epoch"]=auth._epoch(s,r["car"])
+            return r["car"]
+    def confirm(self, raw, owner, purpose, nonce):
+        with self.lock:
+            self.validate(raw,owner,purpose);r=self.rows[self._key(raw)]
+            if purpose=="contract":
+                r["contract"]=nonce
+                return None
+            if self.preview:
+                r["completed"]=True
+                return "/d/demo#cabinet"
+            # Exact current assignment under the same lock used by existing
+            # driver access issuance. No assignment or financial changes.
+            with fleet_db.Session() as s:
+                current=auth.lock_driver_assignment(s,r["car"])
+                if not current or current.driver!=r["driver"] or auth._epoch(s,r["car"])!=r["epoch"]:
+                    s.rollback();abort(409)
+                try:ticket,_=auth.issue_driver_link(s,r["car"])
+                except ValueError:s.rollback();abort(409)
+                s.commit()
+            r["completed"]=True
+            return self.link_url(ticket)
+
+def register(app, *, api_owner, write_guard, same_origin, link_url):
+    invites=Invitations(app,link_url)
+    @app.post("/contract-local/owner/invite")
+    def local_invite():
+        write_guard()
+        if request.query_string or not request.is_json or (request.content_length or 0)>512:abort(400)
+        b=request.get_json(silent=True)
+        if not isinstance(b,dict) or set(b)!={"car_code"}:abort(400)
+        token=invites.create(api_owner(),b["car_code"])
+        if not token:return jsonify(ok=False,message="Сначала назначьте водителя на выбранную машину обычным способом."),409
+        return jsonify(ok=True,invite=token,preview=invites.preview,expires_in=TTL)
+    @app.get("/contract-local/catalog")
+    def local_catalog():
+        if request.query_string:abort(400)
+        return jsonify(ok=True,cars=invites.catalog(),preview=invites.preview)
+    @app.post("/contract-local/select-car")
+    def local_select():
+        if request.query_string or not same_origin() or not request.is_json or (request.content_length or 0)>512:abort(400)
+        b=request.get_json(silent=True)
+        if not isinstance(b,dict) or set(b)!={"id"}:abort(400)
+        return jsonify(ok=True,**invites.select(b["id"]))
+    @app.post("/contract-local/invite-context")
+    def local_invite_context():
+        if request.query_string or not same_origin() or not request.is_json or (request.content_length or 0)>512:abort(400)
+        b=request.get_json(silent=True)
+        if not isinstance(b,dict) or set(b)!={"invite"}:abort(400)
+        return jsonify(ok=True,**invites.context(b["invite"]))
+    return invites

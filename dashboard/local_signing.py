@@ -21,7 +21,7 @@ ATTEMPTS=5
 MAX_PENDING=256
 RULESET="fleetai-in-person-code-v1"
 
-def register(app, static_dir, *, api_owner, write_guard, same_origin):
+def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=None):
     pending={}
     lock=threading.Lock()
     real=bool(app.config.get("LOCAL_SIGNING_READY") and app.config.get("LOCAL_SIGNING_REGION")=="RU"
@@ -43,7 +43,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
         if not request.is_json or (request.content_length or 0)>4096:
             abort(400)
         b=request.get_json(silent=True)
-        if not isinstance(b,dict) or set(b)!=set(fields):
+        if not isinstance(b,dict) or set(b) not in (set(fields),set(fields)|{"invite","purpose"}):
             abort(400)
         return b
     def challenge(b):
@@ -75,6 +75,10 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
         owner=api_owner()
         b=body(("digest","nonce","originals_checked","approved_document","rules"))
         d,n=challenge(b)
+        car_code=None
+        if "invite" in b:
+            if invites is None:abort(400)
+            car_code=invites.validate(b["invite"],owner,b["purpose"])
         if b["originals_checked"] is not True or b["approved_document"] is not True or b["rules"]!=active_rules:
             abort(400)
         now=int(time.time())
@@ -84,8 +88,9 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
             if len(pending)>=MAX_PENDING: abort(429)
             code=f"{secrets.randbelow(100_000_000):08d}"
             pending[n]={"digest":d,"code_mac":mac([n,d,code]),"issued":now,"expires":now+TTL,
-                        "owner":mac(["owner",owner]),"attempts":0,"consumed":False}
-        return jsonify(code=code,expires=now+TTL)
+                        "owner":mac(["owner",owner]),"owner_identifier":owner,"attempts":0,"consumed":False,
+                        "invite":b.get("invite"),"purpose":b.get("purpose")}
+        return jsonify(code=code,expires=now+TTL,car_code=car_code)
     @app.post("/contract-local/sign")
     def local_sign_confirm():
         ready()
@@ -100,19 +105,25 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
             if not r or r["consumed"] or r["attempts"]>=ATTEMPTS:
                 abort(409)
             r["attempts"]+=1
-            if not hmac.compare_digest(r["digest"],d) or not hmac.compare_digest(r["code_mac"],mac([n,d,b["code"]])):
+            if (r["invite"]!=b.get("invite") or r["purpose"]!=b.get("purpose")
+                or not hmac.compare_digest(r["digest"],d) or not hmac.compare_digest(r["code_mac"],mac([n,d,b["code"]]))):
                 abort(403)
+            cabinet_url=None
+            if r["invite"] is not None:
+                if invites is None:abort(400)
+                cabinet_url=invites.confirm(r["invite"],r["owner_identifier"],r["purpose"],n)
             r["consumed"]=True
             r["code_mac"]=""
             receipt={"v":1,"digest":d,"nonce":n,"owner_ref":r["owner"],"owner_confirmed_at":r["issued"],
                      "driver_confirmed_at":now,"rules":active_rules,"kind":evidence_kind}
             receipt["proof"]=mac(receipt)
-        return jsonify(receipt=receipt)
+        return jsonify(receipt=receipt,cabinet_url=cabinet_url)
     @app.post("/contract-local/owner/verify")
     def local_sign_verify():
         ready();write_guard()
         owner=api_owner()
         b=body(("digest","receipt"))
+        if set(b)!={"digest","receipt"}:abort(400)
         if not isinstance(b["digest"],str) or not HEX64.fullmatch(b["digest"]): abort(400)
         r=b["receipt"]
         fields={"v","digest","nonce","owner_ref","owner_confirmed_at","driver_confirmed_at","rules","kind","proof"}

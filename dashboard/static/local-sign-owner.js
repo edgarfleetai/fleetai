@@ -8,10 +8,10 @@ async function sha(text){return Array.from(new Uint8Array(await crypto.subtle.di
 api("/contract-local/owner/session").then(j=>{csrf=j.csrf;rules=j.rules;enabled=j.ready;previewMode=j.preview;$("issue").disabled=!enabled;$("verify").disabled=!enabled;$("status").textContent=enabled?(previewMode?"ТЕСТОВЫЙ РЕЖИМ: проверяйте только вымышленные данные. Код не является юридической подписью.":"Готово к подтверждению."):"Подписание ещё не разрешено для использования.";}).catch(e=>$("status").textContent=e.message);
 $("issue").onclick=async()=>{
  if(!enabled)return;
- const m=$("challenge").value.trim().match(/^([a-f0-9]{32})\.([a-f0-9]{64})$/);
+ const m=$("challenge").value.trim().match(/^([a-f0-9]{32})\.([a-f0-9]{64})(?:\.([A-Za-z0-9_-]{32})\.(contract|handover))?$/);
  if(!m||!$("original").checked||!$("approved").checked){$("status").textContent="Сверьте номер, оригинал и документ.";return;}
  $("issue").disabled=true;$("code").textContent="";
- try{const j=await api("/contract-local/owner/issue",{nonce:m[1],digest:m[2],originals_checked:true,approved_document:true,rules});$("code").textContent=j.code;$("expiry").textContent="Действует 10 минут, только для этой версии. Передайте лично.";$("status").textContent="Код выдан.";$("original").checked=$("approved").checked=false;$("challenge").value="";}
+ try{const j=await api("/contract-local/owner/issue",{nonce:m[1],digest:m[2],originals_checked:true,approved_document:true,rules,...(m[3]?{invite:m[3],purpose:m[4]}:{})});$("code").textContent=j.code;$("expiry").textContent="Действует 10 минут, только для этой версии. Передайте лично.";$("status").textContent=j.car_code?"Код выдан для машины "+j.car_code+".":"Код выдан.";$("original").checked=$("approved").checked=false;$("challenge").value="";}
  catch(e){$("status").textContent=e.message;}finally{$("issue").disabled=!enabled;}
 };
 $("verify").onclick=async()=>{
