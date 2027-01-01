@@ -1366,7 +1366,7 @@ function carDrawer(id,tab="overview"){const c=carById(id),d=drvById(c.driver),op
   const tabs=[["overview","Обзор"],["fin","Финансы"],["to","ТО и пробег"],["hist","История"],["plates","Госномера"],["wialon","Wialon"]];let body="";
   if(tab==="hist"){if(!c.hist){getJSON("/api/v4/history?days=365&car="+encodeURIComponent(c.code)).then(d=>{c.hist=d.events;carDrawer(id,"hist");}).catch(()=>{});body=`<div class="note">Загрузка…</div>`;}
     else body=`<div class="glass"><div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Что изменилось</th><th>Где</th></tr></thead><tbody>${c.hist.length?c.hist.map(e=>`<tr><td class="num" style="white-space:nowrap">${esc(e.ts.replace("T"," "))}</td><td style="white-space:normal">${esc(e.summary)}</td><td style="color:var(--muted)">${e.source==="outside"?"бот / старый сайт":e.source==="assistant"?"помощник":"дашборд"}</td></tr>`).join(""):`<tr><td colspan="3" style="color:var(--muted)">Изменений пока нет — журнал ведётся с момента обновления</td></tr>`}</tbody></table></div></div>`;}
-  if(tab==="overview")body=`${c.flag?`<div class="note warn">${esc(c.flag)}</div>`:""}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><a class="btn" href="/d?code=${encodeURIComponent(c.code)}" target="_blank" rel="noopener">Предпросмотр кабинета водителя ↗</a>${REGISTRATION_AVAILABLE&&!c.driver?`<a class="btn lime" href="/registrations?car=${encodeURIComponent(c.code)}">Пригласить водителя</a>`:""}${c.driver?`<button class="btn" data-dlink="${esc(c.code)}">Ссылка водителю в кабинет</button>`:""}<button class="btn" data-ctrcar="${esc(c.code)}">Новый договор</button></div><div class="kv">
+  if(tab==="overview")body=`${c.flag?`<div class="note warn">${esc(c.flag)}</div>`:""}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><a class="btn" href="/d?code=${encodeURIComponent(c.code)}" target="_blank" rel="noopener">Предпросмотр кабинета водителя ↗</a>${REGISTRATION_AVAILABLE&&!c.driver?`<a class="btn lime" href="/registrations?car=${encodeURIComponent(c.code)}">Пригласить водителя</a>`:""}${c.driver?`<button class="btn" data-dlink="${esc(c.code)}">Ссылка водителю в кабинет</button>`:""}<button class="btn" data-ctrcar="${esc(c.code)}">Новый договор</button><button class="btn" data-local-contract="${esc(c.code)}">Черновик без передачи паспорта</button><a class="btn" href="/contract-local/owner" target="_blank" rel="noopener">Подтвердить договор кодом</a></div><div class="kv">
     <div><div class="l">Внутренний ID</div><div class="v num">${c.id}</div></div><div><div class="l">Госномер</div><div class="v num">${esc(c.plate)}</div></div>
     <div><div class="l">Модель / год</div><div class="v">${esc(c.model)}${c.year?", "+c.year:""}</div></div><div><div class="l">VIN</div><div class="v" style="color:var(--faint)">не заполнен</div></div>
     <div><div class="l">Собственник</div><div class="v">${esc(owners[c.owner][0])}</div></div><div><div class="l">Водитель</div><div class="v">${d?esc(d.name):"—"}</div></div>
@@ -1525,6 +1525,20 @@ function ctDraw(){const d=CT.d,locked=d.status==="signed",cit=d.citizenship||"RU
   if($("#ctSigned"))$("#ctSigned").addEventListener("click",ctSigned);
   if($("#ctLink"))$("#ctLink").addEventListener("click",ctLink);}
 function linkBox(url,note){return `<div class="glass" style="padding:10px 12px;border-radius:12px;display:flex;flex-direction:column;gap:8px"><div style="display:flex;gap:6px"><input class="inp" readonly value="${esc(url)}" style="flex:1;min-width:0" onclick="this.select()"><button class="btn lime" data-copy="${esc(url)}">Скопировать</button></div><div style="font-size:12.5px;color:var(--muted)">${note}</div></div>`;}
+async function localContractLink(code){
+  try{
+    const [pf,rent]=await Promise.all([getJSON("/api/v4/contracts/prefill?car="+encodeURIComponent(code)),getJSON("/api/v4/rent")]);
+    const d=pf.data||{}, r=(rent.rentals||[]).find(x=>String(x.code)===String(code))||{};
+    // Only selected vehicle and tariff values, never applicant/previous driver details.
+    const frag=new URLSearchParams({car:code,model:[d.car_make,d.car_model,d.car_year].filter(Boolean).join(" "),
+      vin:d.car_vin||"",plate:d.car_plate||"",sts:d.car_sts||"",
+      daily:r.daily_rent?String(r.daily_rent/100):String(d.daily_rent||""),
+      weekly:r.weekly_payment?String(r.weekly_payment/100):"",
+      authority:d.owner_basis||""});
+    const url=location.origin+"/contract-local#"+frag.toString();
+    openLayer(`<div class="modal" role="dialog" aria-modal="true" style="width:min(560px,calc(100% - 32px))"><header><h1>Локальный черновик договора</h1></header><div class="mb">${linkBox(url,"Ссылка содержит только сведения о машине и тарифе. Договор формируется на устройстве; нет электронной подписи, выдачи машины или начислений. До проверки используйте вымышленные паспортные данные.")}<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Открыть черновик</a><button class="btn" data-close>Закрыть</button></div></div>`);
+  }catch(e){toast(e.message);}
+}
 async function ctLink(){if(CT.busy)return;
   if(!CT.id){await ctSave(true);if(!CT.id)return;}
   try{const r=await getJSON("/api/v4/contracts/"+encodeURIComponent(CT.id)+"/link");
@@ -1652,6 +1666,7 @@ document.addEventListener("click",e=>{const t=e.target;
   if(t.closest("[data-ctrnew]")){ctOpen(null);return;}
   const dl=t.closest("[data-dlink]");if(dl){closeLayer();dlinkOpen(dl.dataset.dlink);return;}
   const cp=t.closest("[data-copy]");if(cp){navigator.clipboard.writeText(cp.dataset.copy).then(()=>toast("Скопировано"),()=>toast("Выделите ссылку и скопируйте вручную"));return;}
+  const localCt=t.closest("[data-local-contract]");if(localCt){localContractLink(localCt.dataset.localContract);return;}
   const ctc=t.closest("[data-ctrcar]");if(ctc){closeLayer();ctOpen(null,ctc.dataset.ctrcar);return;}
   const ctr=t.closest("[data-ctr]");if(ctr){ctOpen(ctr.dataset.ctr);return;}
   const ah=t.closest("[data-aihint]");if(ah){aiSend(ah.dataset.aihint);return;}

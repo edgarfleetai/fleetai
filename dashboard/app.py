@@ -23,7 +23,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, session
 from . import claims, vehicle_status
 from werkzeug.security import check_password_hash
 
-from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, ops, owner_push, payfix, registration, rent, service, tasks, wialon
+from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, local_contract, local_signing, ops, owner_push, payfix, registration, rent, service, tasks, wialon
 
 STATIC = Path(__file__).resolve().parent / "static"
 ACTION_NAMES = {"topup": "Пополнение кошелька водителя", "fine": "Штраф водителю", "assign": "Назначение водителя",
@@ -69,6 +69,10 @@ def create_app(config=None):
                       REGISTRATION_DATA_REGION=os.getenv("DASHBOARD_REGISTRATION_DATA_REGION",""),
                       REGISTRATION_NOTICE_VERSION=os.getenv("DASHBOARD_REGISTRATION_NOTICE_VERSION",""),
                       REGISTRATION_NOTICE_TEXT=os.getenv("DASHBOARD_REGISTRATION_NOTICE_TEXT",""))
+    app.config.update(LOCAL_SIGNING_READY=os.getenv("DASHBOARD_LOCAL_SIGNING_READY")=="1",
+                      LOCAL_SIGNING_REGION=os.getenv("DASHBOARD_LOCAL_SIGNING_REGION",""),
+                      LOCAL_SIGNING_RULES_APPROVED=os.getenv("DASHBOARD_LOCAL_SIGNING_RULES_APPROVED")=="1",
+                      LOCAL_SIGNING_SINGLE_WORKER=os.getenv("DASHBOARD_LOCAL_SIGNING_SINGLE_WORKER")=="1")
     if config:
         app.config.update(config)
     if not app.config["SECRET_KEY"] or len(app.config["SECRET_KEY"]) < 32:
@@ -267,6 +271,9 @@ def create_app(config=None):
             "default-src 'self'; script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
             "img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if request.path == local_contract.PREFIX or request.path.startswith(local_contract.PREFIX + "/"):
+            resp.headers["Content-Security-Policy"] = local_contract.CSP
+            resp.headers["Referrer-Policy"] = "no-referrer"
         if not app.testing:
             resp.headers["Strict-Transport-Security"] = "max-age=31536000"
         resp.headers["Cache-Control"] = "no-store"
@@ -895,6 +902,8 @@ def create_app(config=None):
                     api_owner=api_owner, write_guard=write_guard, load_summary=alert_summary)
     owner_push.register(app, engine, fine_write_engine, enabled=owner_push_enabled,
                         api_owner=api_owner, write_guard=write_guard, static_dir=STATIC)
+    local_contract.register(app, STATIC)
+    local_signing.register(app, STATIC, api_owner=api_owner, write_guard=write_guard, same_origin=same_origin)
     registration.register(app, engine, fine_write_engine, enabled=registration_enabled,
                           api_owner=api_owner, write_guard=write_guard, same_origin=same_origin,
                           public_url=app.config["PUBLIC_URL"], static_dir=STATIC)
