@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as t:
   assert "ТЕСТОВ ТЕСТ ТЕСТОВИЧ" in page.locator("#output").inner_text()
   assert "5 000 ₽" in page.locator("#output").inner_text()
   assert page.locator("#print").is_enabled()
-  assert all(m=="GET" and u.startswith(url+"/contract-local") for m,u in requests),requests
+  assert all(m=="GET" and (u.startswith(url+"/contract-local") or u.startswith("blob:"+url+"/")) for m,u in requests),requests
   assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
   page.locator("#clear").click()
   assert page.locator("#name").input_value()=="" and page.locator("#output").inner_text()==""
