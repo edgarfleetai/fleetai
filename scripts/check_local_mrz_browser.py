@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory() as t:
   # New identity after demo autofill must never inherit stale passport numbers.
   page.locator("#sample").click()
   page.locator("#series").fill("9999");page.locator("#number").fill("999999")
-  page.locator("details summary").click()
+  page.locator("#scan-options summary").first.click()
+  page.locator("#paste-options summary").click()
   page.locator("#mrz-text").fill(line1+"\n"+"9"+line2[1:])
   page.locator("#mrz-paste").click()
   assert page.locator("#series").input_value()=="" and page.locator("#number").input_value()==""
@@ -53,7 +54,7 @@ with tempfile.TemporaryDirectory() as t:
   assert page.locator("#print").is_enabled()
   assert all(m=="GET" and (u.startswith(url+"/contract-local") or u.startswith("blob:"+url+"/")) for m,u in requests),requests
   assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
-  page.locator("#clear").click()
+  page.locator("#edit-data").click();page.locator("#clear").click()
   assert page.locator("#name").input_value()=="" and page.locator("#output").inner_text()==""
   print("PASS: synthetic Russian MRZ two-line OCR, check digits, draft, no POST/external requests or persistence")
   browser.close()

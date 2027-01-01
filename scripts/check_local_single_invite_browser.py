@@ -45,6 +45,7 @@ with sync_playwright() as pw:
  d.goto(url+"/contract-local#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&car=DEMO&model=TEST%202026&vin=X0000000000000000&plate=TEST&sts=TEST&daily=1800&weekly=12600")
  for k,v in {"name":"ТЕСТОВ ТЕСТ ТЕСТОВИЧ","series":"1234","number":"567890"}.items():d.locator("#"+k).fill(v)
  d.locator("#prepare").click()
+ d.locator("#continue-sign").click()
  d.locator("#challenge").wait_for()
  challenge=d.locator("#challenge").input_value();assert challenge.endswith("."+"A"*32+".contract")
  o.goto(url+"/contract-local/owner")
@@ -52,7 +53,7 @@ with sync_playwright() as pw:
  o.locator("#code").get_by_text(__import__("re").compile(r"^\d{8}$")).wait_for()
  code=o.locator("#code").inner_text()
  d.locator("#sign-code").fill(code);d.locator("#sign-accept").check();d.locator("#sign-confirm").click()
- d.locator("#sign-status").get_by_text(__import__("re").compile("Учебный код подтверждён")).wait_for()
+ d.locator("#signed-status").get_by_text(__import__("re").compile("Учебный код подтверждён")).wait_for()
  with d.expect_download() as download:
   d.locator("details").filter(has=d.locator("#download-signed")).locator("summary").click();d.locator("#download-signed").click()
  with tempfile.TemporaryDirectory() as t:
@@ -89,6 +90,7 @@ with sync_playwright() as pw:
   o.locator("#signed-file").set_input_files(str(tamper));o.locator("#verify").click()
   o.locator("#result").get_by_text(__import__("re").compile("Фото не соответствует")).wait_for()
   assert not any("data:image" in body for body in bodies)
+ if d.locator("#act-meta").get_attribute("open") is None:d.locator("#act-meta summary").click()
  d.locator("#kind").select_option("return")
  assert d.locator("#output").inner_text()=="" # changing handover to return invalidates the signed copy
  print("PASS: one invitation, contract code, photoact code, direct cabinet link and tampered attachment rejection.")

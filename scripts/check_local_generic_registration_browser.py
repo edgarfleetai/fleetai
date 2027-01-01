@@ -50,13 +50,21 @@ with sync_playwright() as pw:
  bodies=[]
  d.on("request",lambda r:bodies.append(r.post_data or ""))
  d.goto(url+"/contract-local")
+ assert d.locator("#registration-start").is_visible() and not d.locator("#choose-car").is_visible()
  d.locator("#prephone").fill("+79000000000")
  d.locator("#begin-registration").click()
  d.locator("#catalog-list button").click()
+ d.locator("#identity-step").wait_for()
+ assert d.locator("#identity-step").is_visible() and not d.locator("#choose-car").is_visible()
+ assert not d.locator("#scan-options").get_attribute("open") == "" and not d.locator("#vehicle-conditions").get_attribute("open") == ""
  for k,v in {"name":"ТЕСТОВ ТЕСТ ТЕСТОВИЧ","series":"1234","number":"567890"}.items():d.locator("#"+k).fill(v)
  assert d.locator("#car").input_value()=="DEMO"
  assert d.locator("#daily").input_value()=="1800"
  d.locator("#prepare").click()
+ assert d.locator("#review-step").is_visible() and not d.locator("#identity-step").is_visible() and not d.locator("#signing").is_visible()
+ d.locator("#edit-data").click();assert d.locator("#name").input_value()=="ТЕСТОВ ТЕСТ ТЕСТОВИЧ"
+ d.locator("#prepare").click();d.locator("#continue-sign").click()
+ assert d.locator("#signing").is_visible() and not d.locator("#review-step").is_visible()
  d.locator("#challenge").wait_for()
  challenge=d.locator("#challenge").input_value();assert challenge.endswith("."+"A"*32+".contract")
  o.goto(url+"/contract-local/owner")
@@ -64,7 +72,8 @@ with sync_playwright() as pw:
  o.locator("#code").get_by_text(__import__("re").compile(r"^\d{8}$")).wait_for()
  code=o.locator("#code").inner_text()
  d.locator("#sign-code").fill(code);d.locator("#sign-accept").check();d.locator("#sign-confirm").click()
- d.locator("#sign-status").get_by_text(__import__("re").compile("Учебный код подтверждён")).wait_for()
+ d.locator("#signed-status").get_by_text(__import__("re").compile("Учебный код подтверждён")).wait_for()
+ assert not d.locator("#signing").is_visible() and d.locator("#signed-step").is_visible()
  with d.expect_download() as pdf_download:
   d.locator("#download-pdf").click()
  with tempfile.TemporaryDirectory() as t:
@@ -115,6 +124,7 @@ with sync_playwright() as pw:
   o.locator("#signed-file").set_input_files(str(tamper));o.locator("#verify").click()
   o.locator("#result").get_by_text(__import__("re").compile("Фото не соответствует")).wait_for()
   assert not any("data:image" in body for body in bodies)
+ if d.locator("#act-meta").get_attribute("open") is None:d.locator("#act-meta summary").click()
  d.locator("#kind").select_option("return")
  assert d.locator("#output").inner_text()=="" # changing handover to return invalidates the signed copy
  print("PASS: one invitation, contract code, photoact code, direct cabinet link and tampered attachment rejection.")
