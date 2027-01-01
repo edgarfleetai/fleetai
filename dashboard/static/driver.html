@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
+<link rel="manifest" href="/driver-manifest.webmanifest">
+<link rel="apple-touch-icon" href="/driver-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#080c0a">
 <title>Кабинет водителя — Клевер Парк</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
@@ -128,6 +132,7 @@ function render(){
     ${m.daily_rent?`<div class="row"><span class="muted">Аренда в день</span><span class="v">${rub(m.daily_rent)}</span></div>`:""}
     ${m.debts.map(d=>`<div class="row"><span class="muted">${esc(d.reason)}</span><span class="v" style="color:var(--bad)">${rub(d.balance)}</span></div>`).join("")}
     ${m.contract?`<div class="row"><span class="muted">Договор</span><span class="v"><a href="/api/d/contract.pdf" target="_blank" rel="noopener" style="color:inherit">подписан ${d2(m.contract.signed_at)} · PDF</a></span></div>`:""}</section>`;
+  h+=finesHtml(m);
   if(!m.preview){
     const sugg=[];if(debt>0)sugg.push(["Погасить долг",debt]);if(m.daily_rent){sugg.push(["1 день",m.daily_rent]);sugg.push(["7 дней",m.daily_rent*7]);}
     AMT=sugg.length?sugg[0][1]:0;
@@ -143,10 +148,58 @@ function render(){
   show(h);
   document.querySelectorAll("[data-amt]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-amt]").forEach(x=>x.classList.remove("on"));b.classList.add("on");$("#amt").value=Math.round(b.dataset.amt/100);});
   if($("#amt"))$("#amt").oninput=()=>document.querySelectorAll("[data-amt]").forEach(x=>x.classList.remove("on"));
+  document.querySelectorAll("[data-fine-paid]").forEach(b=>b.onclick=()=>reportFine(b.dataset.finePaid));
+  if($("#pushOn"))$("#pushOn").onclick=()=>driverPush(true);
+  if($("#pushOff"))$("#pushOff").onclick=()=>driverPush(false);
   if($("#pay"))$("#pay").onclick=payNow;
   if($("#exSend")){$("#exSend").onclick=sendExpense;loadExpenses();}
   if($("#out"))$("#out").onclick=async()=>{await fetch("/api/d/logout",{method:"POST",credentials:"same-origin",headers:{"X-CSRF":ME.csrf}}).catch(()=>{});
     show(`<div class="card center"><h2>Вы вышли</h2><p class="muted">Чтобы войти снова, попросите у диспетчера новую ссылку.</p></div>`);};
+}
+
+const fineRub=k=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",minimumFractionDigits:0,maximumFractionDigits:2}).format(k/100);
+const FINE_LABEL={open:"К оплате",reported:"Оплата на проверке",paid:"Оплачен",cancelled:"Отменён"};
+function finesHtml(m){
+  const fs=m.fines||[],open=fs.filter(f=>f.status==="open");
+  return `<section class="card" id="fines"><h2>Штрафы${open.length?" · "+open.length:""}</h2>
+  ${open.length?`<div class="note warn">К оплате: <b>${fineRub(open.reduce((a,f)=>a+f.amount,0))}</b></div>`:""}
+  ${fs.length?fs.map(f=>`<div class="tx"><div class="w"><div>${esc(f.reason)} · ${fineRub(f.amount)}</div>
+  <div>${d2(f.violation_at)} ${esc((f.violation_at||"").slice(11))} МСК · срок ${d2(f.due_date)}</div>
+  <div>УИН: ${esc(f.uin)} · ${esc(FINE_LABEL[f.status]||f.status)}</div>
+  ${!m.preview&&f.status==="open"?`<button class="btn" data-fine-paid="${f.id}" style="margin-top:8px">Сообщить об оплате</button>`:""}</div></div>`).join(""):`<p class="muted">Штрафов пока нет.</p>`}
+  ${!m.preview?`<p class="muted">Штрафы оплачиваются отдельно от аренды. Оплату проверит диспетчер.</p>
+  ${m.push_ready?`<button class="btn lime wide" id="pushOn">Включить уведомления</button><button class="btn wide" id="pushOff" style="margin-top:8px">Отключить уведомления</button><p class="muted" id="pushMsg">На iPhone откройте кабинет с домашнего экрана.</p>`:""}`:""}</section>`;
+}
+async function reportFine(id){
+  if(!confirm("Вы уже оплатили этот штраф? Диспетчер проверит оплату."))return;
+  try {
+    const r=await fetch("/api/d/fines/"+id+"/reported",{method:"POST",headers:{"X-CSRF":ME.csrf},credentials:"same-origin"});
+    if(r.status===401)return load();if(!r.ok)throw Error("Не получилось отправить отметку");
+    await load();
+  }catch(e){alert(e.message);}
+}
+function pushKey(s){const str=atob(s.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-s.length%4)%4));return Uint8Array.from(str,c=>c.charCodeAt(0));}
+async function driverPush(enable){
+  const say=t=>{$("#pushMsg").textContent=t;};
+  if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window))return say("Добавьте кабинет на домашний экран и откройте его оттуда на поддерживаемом устройстве.");
+  try {
+    // Permission is requested directly from the button, before any async network operations.
+    if(enable && await Notification.requestPermission()!=="granted")return say("Уведомления не разрешены. Измените разрешение в настройках телефона.");
+    const reg=await navigator.serviceWorker.register("/driver-sw.js",{scope:"/d"});
+    await navigator.serviceWorker.ready;
+    let sub=await reg.pushManager.getSubscription();
+    if(enable){
+      const res=await fetch("/api/d/push",{credentials:"same-origin"}),j=await res.json();
+      if(!res.ok||!j.ok)throw Error("Уведомления пока не настроены");
+      if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushKey(j.public_key)});
+      const r=await fetch("/api/d/push",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF":ME.csrf},body:JSON.stringify(sub.toJSON())});
+      if(!r.ok)throw Error("Не удалось сохранить уведомления");
+      say("Уведомления включены.");
+    } else {
+      if(sub){const r=await fetch("/api/d/push",{method:"DELETE",headers:{"Content-Type":"application/json","X-CSRF":ME.csrf},body:JSON.stringify({endpoint:sub.endpoint})});if(!r.ok)throw Error("Не удалось отключить уведомления");await sub.unsubscribe();}
+      say("Уведомления отключены.");
+    }
+  }catch(e){say("Не получилось: "+e.message);}
 }
 
 function historyHtml(txs){

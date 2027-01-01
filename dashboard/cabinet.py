@@ -20,7 +20,7 @@ from urllib.parse import quote
 from flask import abort, jsonify, request, send_file
 from sqlalchemy import func, text, update
 
-from . import claims
+from . import claims, fines
 
 COOKIE = "__Host-fa4d"
 MAX_PAYMENT = 200_000
@@ -119,6 +119,10 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
             if used.rowcount != 1:
                 s.rollback()
                 return bad
+            # A device switching cabinet must stop the previous session's push alerts.
+            previous = s.get(AuthSession, fa._hash(raw_cookie())) if raw_cookie() else None
+            if previous and previous.kind == "driver" and previous.revoked_at is None:
+                previous.revoked_at = now
             ttl = fa.link_session_ttl()
             raw = fa._new_session(s, "driver", ttl=ttl, car_code=t.car_code, driver_name=t.driver_name,
                                   chat_id=fa.OWNER_LINK, epoch=t.epoch)
@@ -172,11 +176,13 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
                     car = s.query(Car).filter(func.trim(Car.code) == preview.strip()).first()
                     if car is None or not (car.driver or "").strip():
                         abort(404)
-                    return jsonify(ok=True, preview=True, pay_ready=False, csrf="", **snapshot(s, car))
+                    return jsonify(ok=True, preview=True, pay_ready=False, csrf="", fines=fines.list_mine(s, car, fa._epoch(s, car.code)), **snapshot(s, car))
                 car, row = open_car(s)
                 if car is None:
                     return gone()
-                out = dict(ok=True, preview=False, pay_ready=pay_ready(), csrf=row.csrf_token, **snapshot(s, car))
+                out = dict(ok=True, preview=False, pay_ready=pay_ready(), csrf=row.csrf_token,
+                           fines=fines.list_mine(s, car, row.epoch), push_ready=bool(writes_enabled and fines.push_config(app)),
+                           **snapshot(s, car))
             finally:
                 s.rollback()          # read only: releases the row lock, writes nothing
         return jsonify(out)
@@ -251,6 +257,7 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
         resp.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="Lax")
         return resp
 
+    fines.register_driver(app, engine, open_car=open_car, gone=gone, csrf_ok=csrf_ok, enabled=writes_enabled, static_dir=static_dir)
     claims.register_driver(app, open_car=open_car, gone=gone, csrf_ok=csrf_ok, writes_enabled=writes_enabled)
 
     def link_url(raw):

@@ -455,7 +455,7 @@ function stackBars(){const W=640,H=230,pl=44,pb=24,pt=10;const keys=["park","ily
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Поступления по собственникам по месяцам">${out}</svg></div>`;}
 
 /* ===== navigation with sliding pill ===== */
-const NAV=[["home","Главная"],["notebook","Блокнот"],["cars","Автомобили"],["rent","Аренда"],["finance","Финансы"],["investors","Инвесторы"],["repairs","Ремонты"],["contracts","Договоры"],["tasks","Задачи"],["monitor","Мониторинг"],["settings","Настройки"]];
+const NAV=[["home","Главная"],["notebook","Блокнот"],["cars","Автомобили"],["rent","Аренда"],["fines","Штрафы"],["finance","Финансы"],["investors","Инвесторы"],["repairs","Ремонты"],["contracts","Договоры"],["tasks","Задачи"],["monitor","Мониторинг"],["settings","Настройки"]];
 $("#nav").insertAdjacentHTML("beforeend",NAV.map(([k,l])=>`<a href="#${k}" data-k="${k}">${l}</a>`).join(""));
 let prevL=null;
 function movePill(instant){const a=$("#nav a.on");const ind=$("#ind");if(!a)return;const nav=$("#nav");const L0=a.offsetLeft,R0=a.offsetLeft+a.offsetWidth;
@@ -474,6 +474,38 @@ addEventListener("resize",()=>movePill(true));
 
 /* ===== views ===== */
 const VIEWS={};
+const FINE_ST={draft:"Нужно проверить",open:"К оплате",reported:"Водитель сообщил об оплате",paid:"Оплачен",cancelled:"Отменён"};
+const fineMoney=k=>k===null||k===undefined?"—":new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",minimumFractionDigits:0,maximumFractionDigits:2}).format(k/100);
+VIEWS.fines=async function(){
+  $("#page").innerHTML='<section class="panel glass"><header><h2>Штрафы</h2></header><div class="pbody">Загрузка…</div></section>';
+  let d;try{d=await getJSON("/api/v4/fines");}catch(e){toast(e.message);return;}
+  if(location.hash!=="#fines")return;
+  const list=d.fines||[],cars=d.cars||[];
+  $("#page").innerHTML=`<section class="panel glass"><header><h2>Штрафы парка</h2></header><div class="pbody"><div class="note">Штрафы ведутся отдельно от аренды. Уведомление из почты — черновик, пока не проверены УИН, сумма, дата и водитель.</div>
+  <form id="fineNew" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label>Госномер <input name="plate" required placeholder="Т703УА716" list="finePlates" style="max-width:160px"></label><datalist id="finePlates">${cars.map(c=>`<option value="${esc(c.plate||"")}">${esc(c.code)} · ${esc(c.driver||"")}</option>`).join("")}</datalist><button class="btn lime">Добавить уведомление</button></form></div></section>
+  <section class="panel glass"><header><h2>Список штрафов</h2><span>${list.length} шт.</span></header><div class="list">${list.length?list.map(f=>`<div class="row" style="flex-wrap:wrap;gap:8px"><div class="t"><div><b>${esc(f.plate)}</b> · ${fineMoney(f.amount)} · ${esc(FINE_ST[f.status])}</div><div>${esc(f.driver||"Водитель не подтверждён")} · ${esc(f.violation_at||f.notice_date||"Дата неизвестна")} ${f.due_date?" · срок "+esc(f.due_date):""}</div><div>${esc(f.reason||"")} ${f.uin?" · УИН "+esc(f.uin):""}</div></div>
+  ${f.status==="draft"?`<button class="btn lime" data-fine-publish="${f.id}">Проверить и отправить</button>`:""}
+  ${["open","reported"].includes(f.status)?`<button class="btn lime" data-fine-action="paid" data-id="${f.id}">Оплата подтверждена</button>`:""}
+  ${f.status==="reported"?`<button class="btn" data-fine-action="reopen" data-id="${f.id}">Не оплачен</button>`:""}
+  ${["draft","open","reported"].includes(f.status)?`<button class="btn" data-fine-action="cancelled" data-id="${f.id}">Отменён</button>`:""}</div>`).join(""):'<div class="pbody">Пока нет штрафов.</div>'}</div></section><div id="fineEdit"></div>`;
+  async function post(url,data){const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF":CSRF},body:JSON.stringify({data})});const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.message||"Не удалось сохранить");return j;}
+  $("#fineNew").onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector("button");b.disabled=true;try{await post("/api/v4/fines",{plate:new FormData(e.target).get("plate")});await VIEWS.fines();}catch(e){toast(e.message);b.disabled=false;}};
+  document.querySelectorAll("[data-fine-action]").forEach(b=>b.onclick=async()=>{if(!confirm("Подтверждаете изменение статуса по проверенным данным?"))return;b.disabled=true;try{await post("/api/v4/fines/"+b.dataset.id+"/"+b.dataset.fineAction,{});await VIEWS.fines();}catch(e){toast(e.message);b.disabled=false;}});
+  document.querySelectorAll("[data-fine-publish]").forEach(b=>b.onclick=()=>{
+    const f=list.find(x=>x.id===Number(b.dataset.finePublish)),car=cars.find(c=>c.code===f.car);
+    const box=$("#fineEdit");box.innerHTML=`<section class="panel glass"><header><h2>Проверка · ${esc(f.plate)}</h2></header><div class="pbody"><form id="finePublish" style="display:grid;gap:12px">
+    <label>УИН из постановления <input name="uin" inputmode="numeric" pattern="[0-9]{10,32}" required></label>
+    <label>Сумма, ₽ <input name="amount" type="number" step="0.01" min="0.01" max="500000" required></label>
+    <label>Дата и время нарушения (МСК) <input name="violation_at" type="datetime-local" required></label>
+    <label>Срок оплаты <input name="due_date" type="date" required></label>
+    <label>Нарушение <input name="reason" maxlength="300" required></label>
+    <div class="note warn">Текущий водитель: <b>${esc(car?.driver||"не установлен")}</b>. Сверьте договор или передачу машины на дату нарушения. Если за рулём был другой водитель, не отправляйте.</div>
+    <label><input name="confirmed" type="checkbox" required> Подтверждаю, что именно этот водитель управлял машиной на момент нарушения.</label><button class="btn lime" ${car?.driver?"":"disabled"}>Опубликовать в кабинете водителя</button></form></div></section>`;
+    box.scrollIntoView({behavior:"smooth"});
+    $("#finePublish").onsubmit=async e=>{e.preventDefault();const inp=Object.fromEntries(new FormData(e.target));const btn=e.target.querySelector("button");btn.disabled=true;try{await post("/api/v4/fines/"+f.id+"/publish",{...inp,amount:Math.round(Number(inp.amount)*100),confirmed:inp.confirmed==="on",verified_driver:car.driver});await VIEWS.fines();}catch(e){toast(e.message);btn.disabled=false;}};
+  });
+};
+
 let NB={day:"",revision:0,body:"",marks:{},entries:[],timer:null,dirty:false,saving:null};
 const nbLabels={income:"Поступление",expense:"Расход",task:"Задача",review:"Уточнить"};
 async function nbSave(){
