@@ -15,3 +15,25 @@ Driver enrollment: existing fine-only subscriptions remain valid for fines. For 
 Configure a dedicated random `DASHBOARD_ALERTS_READ_TOKEN` of at least 32 characters in the dashboard secret store. Never reuse a driver, fine intake, cron, owner, or bank credential. Only `GET /api/integrations/alerts/v1/summary` accepts this token. It returns an action-only summary with source freshness indicators, and cannot read raw financial transactions, documents, accounts, or mutate settings/balances. Configure the Dot's securely stored credential to request this endpoint. Send a concise owner digest once each morning; out-of-cycle checks should report only newly critical problems and avoid duplicates. Never label stale/source-unavailable balances or GPS readings as confirmed facts.
 
 Storage is initialized through the existing dedicated write engine; the reporting engine remains read-only. Initialization failure disables only the notification center, not the dispatcher, fines or rental workflows. On release test authorization, new device subscription, delivery and revocation on a real phone; do not generate fake fine/balance entries in production.
+
+## Owner phone notifications
+
+The owner can install FleetAI as a Home Screen web app (owner manifest ID `/`,
+distinct from the driver's `/d`), sign in, and open **Уведомления → Уведомления
+на телефон → Включить на телефоне**. Permission must be given on that device.
+**Отправить тест** sends a generic test to that device; acceptance by the push
+service is not proof of actual delivery until the phone shows it. The owner
+worker has no fetch/cache handler. It routes the tap to authenticated alerts
+or fines. On iOS 16.4+ use the Home Screen web app, not an ordinary Safari tab.
+
+Opt-in is stored in an independent owner subscription table, validated against
+the owner account password fingerprint before sending, not against an 8-hour
+browser session. On a device's explicit logout, revoke that device; a
+different device remains opted in. The owner can disable one or all devices.
+No vehicle, debt, driver, plate, amount, or investor details are sent to the
+lock screen. The warm loop sends one brief morning reminder (not before 09:00
+Moscow) and material new critical or newly imported fine alerts, with persistent
+deduplication and bounded delivery attempts. The free host may be asleep:
+an authorized scheduled health request wakes it before the morning and during
+the day; delivery may be delayed during startup. No chat summaries are needed
+once owner phone delivery is confirmed. No new financial mutation is introduced.

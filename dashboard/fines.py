@@ -373,7 +373,7 @@ def register_driver(app, engine, *, open_car, gone, csrf_ok, enabled, static_dir
         return jsonify(ok=True)
 
 
-def send_push(app, sub, *, kind="fine"):
+def send_push(app, sub, *, kind="fine", ttl=300):
     from pywebpush import webpush
     import requests
 
@@ -387,7 +387,7 @@ def send_push(app, sub, *, kind="fine"):
     with NoRedirectSession() as session:
         webpush(subscription_info={"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth_key}},
                 data=json.dumps({"kind": kind}, ensure_ascii=False),
-                vapid_private_key=private, vapid_claims={"sub": subject}, ttl=300, timeout=5,
+                vapid_private_key=private, vapid_claims={"sub": subject}, ttl=ttl, timeout=5,
                 requests_session=session)
 
 
