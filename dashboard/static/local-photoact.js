@@ -2,17 +2,17 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const required=[["front","Передняя сторона"],["rear","Задняя сторона"],["left","Левая сторона"],["right","Правая сторона"],["dash","Приборная панель: пробег и топливо"],["interior","Салон"],["trunk","Багажник"]];
-const photos=new Map();let extras=[],busy=0,epoch=0,rev=0,proof=null,locked=null,challenge=null,ready=false,rules="";
+const photos=new Map();let extras=[],busy=0,epoch=0,rev=0,proof=null,locked=null,challenge=null,ready=false,previewMode=false,rules="";
 const ids=["kind","contract","car","vin","mileage","fuel","keys","docs","notes"];
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async t=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t))));
 const val=id=>$(id).value.trim();
 const status=t=>$("status").textContent=t;
 async function api(path,body){const r=await fetch("/contract-local/"+path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},credentials:"omit",cache:"no-store",body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error("Код просрочен, недействителен или подписание недоступно.");return r.json();}
-api("signing-status").then(j=>{ready=j.ready;rules=j.rules;}).catch(()=>{});
+api("signing-status").then(j=>{ready=j.ready;previewMode=j.preview;rules=j.rules;}).catch(()=>{});
 if(location.hash){const p=new URLSearchParams(location.hash.slice(1));history.replaceState(null,"","/contract-local/photoact");for(const [id,max] of Object.entries({contract:64,car:32,vin:17})){const x=p.get(id);if(x&&x.length<=max)$(id).value=x;}if(p.get("kind")==="return")$("kind").value="return";}
 function refresh(){ $("count").textContent=photos.size+"/7";$("generate").disabled=busy>0||photos.size!==required.length;}
-function invalidate(){rev++;proof=null;locked=null;challenge=null;$("output").textContent="";$("signing").hidden=true;$("export").hidden=true;$("challenge").value="";$("code").value="";$("accept").checked=false;$("confirm").disabled=false;}
+function invalidate(){rev++;proof=null;locked=null;challenge=null;$("output").textContent="";$("signing").hidden=true;$("export").hidden=true;$("challenge").value="";$("code").value="";$("accept").checked=false;$("confirm").disabled=false;$("demo-cabinet").hidden=true;}
 function make(tag,text){const e=document.createElement(tag);if(text)e.textContent=text;return e;}
 async function toJpeg(file){
  if(!file||!file.type.startsWith("image/")||file.size>20*1024*1024)throw Error("Нужна фотография до 20 МБ.");
@@ -59,10 +59,10 @@ $("copy").onclick=()=>navigator.clipboard.writeText(val("challenge")).catch(()=>
 $("confirm").onclick=async()=>{
  if(!challenge||!locked||!$("accept").checked||!/^\d{8}$/.test(val("code"))){$("sign-status").textContent="Проверьте акт и введите восемь цифр кода.";return;}
  const gen=rev,c=challenge,code=val("code");$("code").value="";$("confirm").disabled=true;
- try{const r=await api("sign",{...c,code,accepted_document:true,rules});if(gen!==rev)return;proof=r.receipt;$("sign-status").textContent="Подтверждение получено. Сохраните экземпляр с квитанцией.";}
+ try{const r=await api("sign",{...c,code,accepted_document:true,rules});if(gen!==rev)return;proof=r.receipt;$("sign-status").textContent=previewMode?"Учебный код подтверждён. Акт не подписан юридически и аренда не изменена.":"Подтверждение получено. Сохраните экземпляр с квитанцией.";if(previewMode)$("demo-cabinet").hidden=false;}
  catch(e){if(gen===rev){$("sign-status").textContent=e.message;$("confirm").disabled=false;}}
 };
-$("download").onclick=()=>{if(!locked)return;const blob=new Blob([JSON.stringify({...locked,receipt:proof},null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=make("a");a.href=url;a.download=(proof?"Klever-act-confirmed-":"Klever-act-draft-")+String(val("car")).replace(/[^a-zA-Z0-9_-]/g,"")+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
+$("download").onclick=()=>{if(!locked)return;const blob=new Blob([JSON.stringify({...locked,receipt:proof},null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=make("a");a.href=url;a.download=(proof?(previewMode?"Klever-act-test-":"Klever-act-confirmed-"):"Klever-act-draft-")+String(val("car")).replace(/[^a-zA-Z0-9_-]/g,"")+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
 $("clear").onclick=()=>{epoch++;busy=0;invalidate();photos.clear();extras=[];drawExtras();for(const id of ids)if(!["kind","docs","keys"].includes(id))$(id).value="";for(const img of $("slots").querySelectorAll("img")){img.removeAttribute("src");img.hidden=true;}for(const x of $("slots").querySelectorAll("input")){x.value="";x.disabled=false;}for(const x of $("slots").querySelectorAll("small"))x.textContent="Фото отсутствует";$("extra").value="";$("extra").disabled=false;refresh();status("Данные очищены.");};
 window.addEventListener("pagehide",()=>$("clear").click());window.addEventListener("pageshow",e=>{if(e.persisted)$("clear").click();});refresh();
 })();

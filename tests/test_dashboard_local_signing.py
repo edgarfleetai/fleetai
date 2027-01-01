@@ -47,3 +47,12 @@ def test_code_attempt_limit(fin_dash):
     code=issue(owner).json["code"];wrong="00000000" if code!="00000000" else "00000001"
     for _ in range(5):assert confirm(driver,wrong).status_code==403
     assert confirm(driver,code).status_code==409
+
+def test_preview_is_explicitly_not_legal_signing(fin_dash):
+    app=make_app(fin_dash.engine_url,LOCAL_SIGNING_PREVIEW=True)
+    owner=app.test_client();driver=app.test_client();login(owner)
+    status=driver.get("/contract-local/signing-status",base_url=BASE).json
+    assert status["ready"] and status["preview"] and status["rules"]=="fleetai-preview-code-v1"
+    r=issue(owner,rules=status["rules"]);assert r.status_code==200
+    r=confirm(driver,r.json["code"],rules=status["rules"])
+    assert r.status_code==200 and r.json["receipt"]["kind"]=="test-only-not-signature"

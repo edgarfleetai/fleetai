@@ -18,7 +18,7 @@ function parsePassport(text){
 if(typeof module!=="undefined"){module.exports={parsePassport};return;}
 const $=id=>document.getElementById(id);
 let template="",worker=null,generation=0,busy=false;
-let signingReady=false,rules="",proof=null,lockedText="",challenge=null,signEpoch=0;
+let signingReady=false,previewMode=false,rules="",proof=null,lockedText="",challenge=null,signEpoch=0;
 const signApi=async(path,body)=>{
  const response=await fetch("/contract-local/"+path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},credentials:"omit",cache:"no-store",body:body?JSON.stringify(body):undefined});
  if(!response.ok)throw Error("Код недействителен, просрочен или подписание недоступно.");return response.json();
@@ -26,7 +26,7 @@ const signApi=async(path,body)=>{
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async text=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))));
 function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
-signApi("signing-status").then(j=>{signingReady=j.ready;rules=j.rules;}).catch(()=>{});
+signApi("signing-status").then(j=>{signingReady=j.ready;previewMode=j.preview;rules=j.rules;}).catch(()=>{});
 async function setChallenge(){
  resetSign();if(!signingReady)return;
  const epoch=signEpoch;
@@ -45,7 +45,7 @@ $("sign-confirm").onclick=async()=>{
  $("sign-confirm").disabled=true;const code=$("sign-code").value.trim();$("sign-code").value="";
  try{const j=await signApi("sign",{...c,code,accepted_document:true,rules});
  if(epoch!==signEpoch)return;
- proof=j.receipt;$("sign-status").textContent="Подтверждение получено. Сохраните экземпляр и передайте владельцу лично. Это не запускает аренду.";
+ proof=j.receipt;$("sign-status").textContent=previewMode?"Учебный код подтверждён. Это НЕ электронная подпись и не начало аренды.":"Подтверждение получено. Сохраните экземпляр и передайте владельцу лично. Это не запускает аренду.";
  $("download-signed").disabled=false;$("print").disabled=true;
  $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover"}).toString();$("photoact-link").hidden=false;
  }catch(e){if(epoch===signEpoch){$("sign-status").textContent=e.message;$("sign-confirm").disabled=false;}}
@@ -111,6 +111,7 @@ $("prepare").onclick=()=>{
  "[из проверенного оригинала, только в подписанном экземпляре]":val("series")+" "+val("number")
  };
  let doc=template;for(const [k,v] of Object.entries(values))doc=doc.split(k).join(v);
+ if(previewMode)doc="УЧЕБНЫЙ ЭКЗЕМПЛЯР — НЕ ПОДПИСАННЫЙ ДОГОВОР\n\n"+doc;
  $("output").textContent=doc.replace(/^#{1,2} /gm,"").replace(/\*\*/g,"");
  $("print").disabled=false;setStatus("Черновик готов. Он не подписан, аренда не началась.");
  setChallenge().catch(()=>resetSign());
@@ -119,6 +120,7 @@ $("prepare").onclick=()=>{
 $("print").onclick=()=>window.print();
 function clear(){resetSign();generation++;if(worker){worker.terminate().catch(()=>{});worker=null;}busy=false;for(const el of document.querySelectorAll("input"))el.value="";$("photo").disabled=false;$("scan").disabled=true;$("output").textContent="";$("print").disabled=true;dates();setStatus("Данные удалены из этой страницы.");}
 $("clear").onclick=clear;
+$("sample").onclick=()=>{clear();for(const [id,value] of Object.entries({name:"ТЕСТОВ ТЕСТ ТЕСТОВИЧ",series:"1234",number:"567890",phone:"",car:"DEMO",model:"Учебный автомобиль · 2026 · белый",vin:"X0000000000000000",plate:"DEMO",sts:"DEMO",daily:"1857",weekly:"13000",authority:"Учебный образец"}))$(id).value=value;setStatus("Подставлены вымышленные реквизиты. Проверьте и сформируйте договор.");};
 for(const el of document.querySelectorAll("input"))if(!["challenge","sign-code","sign-accept","photo"].includes(el.id)){el.addEventListener("input",()=>{if($("output").textContent){resetSign();$("output").textContent="";$("print").disabled=true;setStatus("Данные изменились. Сформируйте новую версию.");}});}
 window.addEventListener("pagehide",clear);
 window.addEventListener("pageshow",e=>{if(e.persisted)clear();});

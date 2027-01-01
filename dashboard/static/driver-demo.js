@@ -4,6 +4,7 @@
   const $=s=>document.querySelector(s), root=$("#stage"), steps=$("#steps"), label=$("#stepLabel"), msg=$("#msg");
   const stages=["Приглашение","Контакты","Документы","Подтверждение","Проверка владельцем","Договор","Акт передачи","Личный кабинет"];
   let stage=0, contacts=false, docs=false, phone=false, approved=false, signed=false, accepted=false;
+  if(location.hash==="#cabinet"){stage=7;contacts=docs=phone=approved=signed=accepted=true;history.replaceState(null,"","/d/demo");}
   const btn=(id,text,disabled=false,extra="lime")=>`<button type="button" class="btn ${extra} wide" id="${id}" ${disabled?"disabled":""}>${text}</button>`;
   const input=(title,value)=>`<label>${title}<input class="inp" readonly value="${value}" autocomplete="off"></label>`;
   const back=()=>btn("back","Назад",false,"");

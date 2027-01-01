@@ -24,13 +24,17 @@ RULESET="fleetai-in-person-code-v1"
 def register(app, static_dir, *, api_owner, write_guard, same_origin):
     pending={}
     lock=threading.Lock()
-    enabled=bool(app.config.get("LOCAL_SIGNING_READY") and app.config.get("LOCAL_SIGNING_REGION")=="RU"
+    real=bool(app.config.get("LOCAL_SIGNING_READY") and app.config.get("LOCAL_SIGNING_REGION")=="RU"
                  and app.config.get("LOCAL_SIGNING_RULES_APPROVED") and app.config.get("LOCAL_SIGNING_SINGLE_WORKER"))
+    preview=bool(app.config.get("LOCAL_SIGNING_PREVIEW")) and not real
+    enabled=real or preview
+    active_rules=RULESET if real else "fleetai-preview-code-v1"
+    evidence_kind="in-person-code-evidence" if real else "test-only-not-signature"
     # Domain separate from session tokens. Stable secret is needed for verifying exported proof.
     secret=app.config["SECRET_KEY"]
     if isinstance(secret,str):
         secret=secret.encode()
-    key=hmac.digest(secret,b"fleetai:local-signing:receipt:v1","sha256")
+    key=hmac.digest(secret,("fleetai:local-signing:receipt:v1:"+active_rules).encode(),"sha256")
     def mac(data):
         return hmac.new(key,json.dumps(data,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode(),"sha256").hexdigest()
     def body(fields):
@@ -55,7 +59,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
     @app.get("/contract-local/signing-status")
     def local_sign_status():
         if request.query_string: abort(400)
-        return jsonify(ready=enabled, rules=RULESET)
+        return jsonify(ready=enabled, rules=active_rules, preview=preview)
     @app.get("/contract-local/owner")
     def local_sign_owner():
         api_owner()
@@ -64,14 +68,14 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
     def local_sign_session():
         api_owner()
         if request.query_string: abort(400)
-        return jsonify(ready=enabled,csrf=session.get("csrf",""),rules=RULESET)
+        return jsonify(ready=enabled,csrf=session.get("csrf",""),rules=active_rules,preview=preview)
     @app.post("/contract-local/owner/issue")
     def local_sign_issue():
         ready();write_guard()
         owner=api_owner()
         b=body(("digest","nonce","originals_checked","approved_document","rules"))
         d,n=challenge(b)
-        if b["originals_checked"] is not True or b["approved_document"] is not True or b["rules"]!=RULESET:
+        if b["originals_checked"] is not True or b["approved_document"] is not True or b["rules"]!=active_rules:
             abort(400)
         now=int(time.time())
         with lock:
@@ -87,7 +91,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
         ready()
         b=body(("digest","nonce","code","accepted_document","rules"))
         d,n=challenge(b)
-        if not isinstance(b["code"],str) or not CODE.fullmatch(b["code"]) or b["accepted_document"] is not True or b["rules"]!=RULESET:
+        if not isinstance(b["code"],str) or not CODE.fullmatch(b["code"]) or b["accepted_document"] is not True or b["rules"]!=active_rules:
             abort(400)
         now=int(time.time())
         with lock:
@@ -101,7 +105,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
             r["consumed"]=True
             r["code_mac"]=""
             receipt={"v":1,"digest":d,"nonce":n,"owner_ref":r["owner"],"owner_confirmed_at":r["issued"],
-                     "driver_confirmed_at":now,"rules":RULESET,"kind":"in-person-code-evidence"}
+                     "driver_confirmed_at":now,"rules":active_rules,"kind":evidence_kind}
             receipt["proof"]=mac(receipt)
         return jsonify(receipt=receipt)
     @app.post("/contract-local/owner/verify")
@@ -115,5 +119,5 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin):
         if not isinstance(r,dict) or set(r)!=fields or not isinstance(r["proof"],str): abort(400)
         expected=mac({k:v for k,v in r.items() if k!="proof"})
         ok=(hmac.compare_digest(expected,r["proof"]) and r["digest"]==b["digest"]
-            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==RULESET and r["kind"]=="in-person-code-evidence")
+            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==active_rules and r["kind"]==evidence_kind)
         return jsonify(valid=ok)

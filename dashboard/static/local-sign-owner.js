@@ -1,11 +1,11 @@
 (()=>{
-"use strict";const $=id=>document.getElementById(id);let csrf="",rules="",enabled=false;
+"use strict";const $=id=>document.getElementById(id);let csrf="",rules="",enabled=false,previewMode=false;
 async function api(url,body){
  const r=await fetch(url,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json","X-CSRF":csrf}:{},credentials:"same-origin",cache:"no-store",body:body?JSON.stringify(body):undefined});
  if(!r.ok)throw Error("Операция недоступна или срок кода истёк.");return r.json();
 }
 async function sha(text){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");}
-api("/contract-local/owner/session").then(j=>{csrf=j.csrf;rules=j.rules;enabled=j.ready;$("issue").disabled=!enabled;$("verify").disabled=!enabled;$("status").textContent=enabled?"Готово к подтверждению.":"Подписание ещё не разрешено для использования.";}).catch(e=>$("status").textContent=e.message);
+api("/contract-local/owner/session").then(j=>{csrf=j.csrf;rules=j.rules;enabled=j.ready;previewMode=j.preview;$("issue").disabled=!enabled;$("verify").disabled=!enabled;$("status").textContent=enabled?(previewMode?"ТЕСТОВЫЙ РЕЖИМ: проверяйте только вымышленные данные. Код не является юридической подписью.":"Готово к подтверждению."):"Подписание ещё не разрешено для использования.";}).catch(e=>$("status").textContent=e.message);
 $("issue").onclick=async()=>{
  if(!enabled)return;
  const m=$("challenge").value.trim().match(/^([a-f0-9]{32})\.([a-f0-9]{64})$/);
@@ -36,7 +36,7 @@ $("verify").onclick=async()=>{
  else{
   const r=await api("/contract-local/owner/verify",{digest:await sha(j.document),receipt:j.receipt});
   if(!r.valid)throw Error("Документ изменён или квитанция недействительна.");
-  $("result").textContent="Целостность документа, квитанция и вложения подтверждены. Сохраните экземпляр защищённо.";
+  $("result").textContent=previewMode?"Учебная квитанция и целостность проверены. Это не юридически подписанный документ.":"Целостность документа, квитанция и вложения подтверждены. Сохраните экземпляр защищённо.";
  }
  $("document").textContent=j.document;
  if(act)for(const p of j.photos){const box=document.createElement("section"),title=document.createElement("p"),img=document.createElement("img");title.textContent=p.slot+" · "+p.captured_at;img.src=p.image;img.alt=p.slot;box.append(title,img);$("photos").append(box);}

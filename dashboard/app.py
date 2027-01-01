@@ -75,6 +75,7 @@ def create_app(config=None):
                       LOCAL_SIGNING_SINGLE_WORKER=os.getenv("DASHBOARD_LOCAL_SIGNING_SINGLE_WORKER")=="1")
     if config:
         app.config.update(config)
+    app.config.setdefault("LOCAL_SIGNING_PREVIEW", not app.testing)
     if not app.config["SECRET_KEY"] or len(app.config["SECRET_KEY"]) < 32:
         raise RuntimeError("DASHBOARD_SECRET_KEY must be set (32+ characters)")
     if not app.config["DATABASE_URL"]:
