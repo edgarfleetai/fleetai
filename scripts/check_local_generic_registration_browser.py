@@ -122,7 +122,7 @@ with sync_playwright() as pw:
  d.locator("#photoact-link").click()
  assert "/contract-local/photoact" in d.url
  assert d.locator("#contract").input_value() and d.locator("#car").input_value()=="DEMO"
- d.locator("#mileage").fill("12345");d.locator("#fuel").select_option("1/2")
+ d.locator("#mileage").fill("12345")
  from PIL import Image,ImageDraw
  with tempfile.TemporaryDirectory() as t:
   for i,slot in enumerate(["front","rear","left","right","dash","interior","trunk"]):
@@ -130,6 +130,12 @@ with sync_playwright() as pw:
    f=Path(t)/(slot+".jpg");image.save(f)
    d.locator("#photo-"+slot).set_input_files(str(f))
   d.locator("#count").get_by_text(__import__("re").compile("7/7")).wait_for()
+  d.locator("#generate").click()
+  assert d.locator("#fuel").get_attribute("aria-invalid")=="true"
+  assert d.locator("#field-error").inner_text()=="Выберите уровень топлива."
+  assert d.locator("#count").inner_text()=="7/7"
+  d.locator("#fuel").select_option("1/2")
+  assert d.locator("#fuel").get_attribute("aria-invalid") is None
   d.locator("#generate").click()
   d.locator("#completed-status").wait_for()
   assert not d.locator("#signing").is_visible()
