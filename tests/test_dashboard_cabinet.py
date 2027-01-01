@@ -138,3 +138,18 @@ def test_free_car_preview_keeps_history_private_and_never_opens_driver_session(f
     assert owner.post('/api/d/pay',base_url=BASE,headers=ORIGIN,json={'amount':100}).status_code==401
     assert app.test_client().get('/api/d/me?code=621',base_url=BASE).status_code==401
     assert count(eng,'driver_wallet_transactions')==before
+
+
+def test_public_registration_demo_cannot_create_real_records(fin_dash):
+    app,eng,owner=setup(fin_dash)
+    anon=app.test_client()
+    before=count(eng,'driver_wallet_transactions')
+    page=anon.get('/d/demo',base_url=BASE)
+    assert page.status_code==200 and 'ТЕСТОВЫЙ РЕЖИМ' in page.get_data(as_text=True)
+    js=anon.get('/d/demo.js',base_url=BASE)
+    assert js.status_code==200 and 'fetch(' not in js.get_data(as_text=True)
+    assert '135790' in js.get_data(as_text=True)
+    assert anon.get('/d/demo-manifest.webmanifest',base_url=BASE).json['start_url']=='/d/demo'
+    assert anon.post('/d/demo',base_url=BASE,json={'demo':True}).status_code==405
+    assert anon.get('/api/d/me',base_url=BASE).status_code==401
+    assert count(eng,'driver_wallet_transactions')==before
