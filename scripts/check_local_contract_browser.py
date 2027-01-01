@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory() as t:
   assert page.locator("#car").input_value()=="DEMO"
   assert page.locator("#weekly").input_value()=="12600"
   assert "#" not in page.url
+  page.locator("#scan-options summary").first.click()
   page.locator("#photo").set_input_files(str(photo));page.locator("#scan").click()
   page.locator("#status").get_by_text(__import__("re").compile("Проверьте|Распознавание не удалось")).wait_for(timeout=120000)
   assert page.locator("#status").inner_text().startswith("Проверьте"), (page.locator("#status").inner_text(),errors)
@@ -40,7 +41,7 @@ with tempfile.TemporaryDirectory() as t:
   assert page.locator("#print").is_enabled()
   assert all(m=="GET" and (u.startswith(url+"/contract-local") or u.startswith("blob:"+url+"/")) for m,u in requests),requests
   assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
-  page.locator("#clear").click()
+  page.locator("#edit-data").click();page.locator("#clear").click()
   assert page.locator("#name").input_value()=="" and page.locator("#output").inner_text()==""
   print("PASS: synthetic Cyrillic OCR, mobile form, draft, no POST/external requests or web storage, clear")
   browser.close()

@@ -85,14 +85,31 @@ if(typeof module!=="undefined"){module.exports={parsePassport,parseRussianMRZ,pa
 const $=id=>document.getElementById(id);
 let template="",worker=null,generation=0,busy=false,inviteToken="",inviteCar="";
 let signingReady=false,previewMode=false,rules="",proof=null,lockedText="",challenge=null,signEpoch=0;
+const stages=["registration-start","choose-car","identity-step","review-step","signing","signed-step"];
+const stageNames=["Начало","Автомобиль","Твои данные","Договор","Подтверждение","Договор готов"];
+function showStage(id,scroll=true){
+ for(const stage of stages)$(stage).hidden=stage!==id;
+ const n=stages.indexOf(id);
+ $("step-label").textContent="Шаг "+(n+1)+" из 6";
+ $("step-title").textContent=stageNames[n];
+ document.querySelectorAll(".steps span").forEach((el,i)=>el.classList.toggle("done",i<=n));
+ if(scroll)window.scrollTo({top:0,behavior:"instant"});
+}
+function selectedSummary(){
+ $("selected-car").hidden=!$("model").value;
+ $("selected-model").textContent=$("model").value;$("selected-rate").textContent=$("daily").value+" ₽ / сутки";
+}
+$("edit-data").onclick=()=>showStage("identity-step");
+$("continue-sign").onclick=()=>{if(challenge&&lockedText)showStage("signing");};
+$("back-review").onclick=()=>{if(lockedText)showStage("review-step");};
 const signApi=async(path,body)=>{
  const response=await fetch("/contract-local/"+path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},credentials:"omit",cache:"no-store",body:body?JSON.stringify(body):undefined});
  if(!response.ok)throw Error("Код недействителен, просрочен или подписание недоступно.");return response.json();
 };
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async text=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))));
-function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;$("download-pdf").disabled=true;$("pdf-status").textContent="";$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
-signApi("signing-status").then(j=>{signingReady=j.ready;previewMode=j.preview;rules=j.rules;if(j.ready&&!j.preview)$("sample").hidden=true;}).catch(()=>{});
+function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("signed-step").hidden=true;$("continue-sign").disabled=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;$("download-pdf").disabled=true;$("pdf-status").textContent="";$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
+signApi("signing-status").then(j=>{signingReady=j.ready;previewMode=j.preview;rules=j.rules;$("preview-banner").hidden=!j.preview;if(j.ready&&!j.preview)$("sample").hidden=true;}).catch(()=>{});
 async function setChallenge(){
  resetSign();if(!signingReady)return;
  const epoch=signEpoch;
@@ -100,7 +117,7 @@ async function setChallenge(){
  const digest=await hash(doc);
  if(epoch!==signEpoch||doc!==$("output").textContent)return;
  lockedText=doc;challenge={digest,nonce:hex(crypto.getRandomValues(new Uint8Array(16)))};if(inviteToken){challenge.invite=inviteToken;challenge.purpose="contract";}
- $("challenge").value=challenge.nonce+"."+challenge.digest+(inviteToken?"."+inviteToken+".contract":"");$("signing").hidden=false;$("sign-confirm").disabled=false;
+ $("challenge").value=challenge.nonce+"."+challenge.digest+(inviteToken?"."+inviteToken+".contract":"");$("continue-sign").disabled=false;$("sign-confirm").disabled=false;
  $("sign-status").textContent="Покажите владельцу весь договор и контрольный номер. После проверки получите одноразовый код.";
 }
 $("copy-challenge").onclick=async()=>{try{await navigator.clipboard.writeText($("challenge").value);}catch(_){$("challenge").select();}};
@@ -113,7 +130,7 @@ $("sign-confirm").onclick=async()=>{
  if(epoch!==signEpoch)return;
  proof=j.receipt;$("sign-status").textContent=previewMode?"Учебный код подтверждён. Это НЕ электронная подпись и не начало аренды.":"Подтверждение получено. Сохраните экземпляр и передайте владельцу лично. Это не запускает аренду.";
  $("download-signed").disabled=false;$("download-pdf").disabled=false;$("print").disabled=true;
- $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({invite:inviteToken,contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover"}).toString();$("photoact-link").hidden=false;
+ $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({invite:inviteToken,contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover"}).toString();$("photoact-link").hidden=false;$("signed-status").textContent=previewMode?"Учебный код подтверждён. Договор юридически не подписан. Можно проверить следующий шаг.":"Сохрани экземпляр договора и продолжи к фотоконтролю.";showStage("signed-step");
  }catch(e){if(epoch===signEpoch){$("sign-status").textContent=e.message;$("sign-confirm").disabled=false;}}
 };
 $("download-pdf").onclick=async()=>{
@@ -136,14 +153,14 @@ function invalidateDraft(){if($("output").textContent){resetSign();$("output").t
 function configureDocument(clearIdentity=false){
  const isRu=russianInternal(),country=$("country").value;
  $("other-country-label").hidden=country!=="OTHER";
- $("expiry-label").hidden=isRu;
- $("series-label").textContent=isRu?"Серия паспорта (4 цифры)":"Серия документа (если указана)";
- $("number-label").textContent=isRu?"Номер паспорта (6 цифр)":"Номер документа (буквы и цифры)";
+ $("expiry-label").hidden=isRu;$("registration-address-label").hidden=isRu;
+ $("series-label").textContent=isRu?"Серия (4 цифры)":"Серия (если есть)";
+ $("number-label").textContent=isRu?"Номер (6 цифр)":"Номер документа";
  $("series").maxLength=isRu?4:20;$("number").maxLength=isRu?6:30;
  $("series").inputMode=$("number").inputMode=isRu?"numeric":"text";
  $("ocr-mode").value=isRu?"visual":"mrz";
  $("ocr-tip").textContent=isRu?"Если обычное фото не распознаётся, выберите две строки внизу паспорта.":"Для паспорта с двумя машиночитаемыми строками снимите их крупно. Другие документы можно заполнить вручную.";
- if(clearIdentity){invalidateDraft();for(const id of ["name","series","number","expiry","mrz-text"]){$(id).value="";}}
+ if(clearIdentity){invalidateDraft();for(const id of ["name","series","number","expiry","mrz-text","registration-address"]){$(id).value="";}}
 }
 $("country").onchange=()=>{if($("country").value!=="RUS"&&russianInternal())$("doc-type").value="international";else if($("country").value==="RUS")$("doc-type").value="ru-internal";configureDocument(true);};
 $("doc-type").onchange=()=>{if(russianInternal()&&$("country").value!=="RUS")$("doc-type").value="international";configureDocument(true);};
@@ -167,26 +184,29 @@ dates();$("start").addEventListener("change",endDate);
 if(location.hash){
  const params=new URLSearchParams(location.hash.slice(1));
  const incoming=params.get("invite")||"";if(/^[A-Za-z0-9_-]{32}$/.test(incoming))inviteToken=incoming;
- if(params.get("car")){$("vehicle-conditions").hidden=false;$("identity-step").hidden=false;$("registration-start").hidden=true;$("choose-car").hidden=true;}
+ if(params.get("car")){showStage("identity-step",false);if(!inviteToken)$("vehicle-conditions").open=true;}
  history.replaceState(null,"","/contract-local");
  for(const [id,max] of Object.entries({car:32,model:120,vin:17,plate:16,sts:25,daily:12,weekly:12,authority:180})){
   const value=params.get(id);if(value&&value.length<=max)$(id).value=value;
  }
+ selectedSummary();
  if(inviteToken)signApi("invite-context",{invite:inviteToken}).then(j=>{inviteCar=j.car_code;$("car").value=inviteCar;$("car").readOnly=true;$("choose-car").hidden=true;}).catch(()=>setStatus("Приглашение недействительно или истекло. Попросите новую ссылку."));
 }
-$("begin-registration").onclick=()=>{$("phone").value=$("prephone").value.trim();$("registration-start").hidden=true;$("choose-car").hidden=false;$("load-catalog").click();};
+$("begin-registration").onclick=()=>{$("phone").value=$("prephone").value.trim();showStage("choose-car");$("load-catalog").click();};
 $("load-catalog").onclick=async()=>{
  const container=$("catalog-list");container.replaceChildren();$("load-catalog").disabled=true;
  try{
   const j=await signApi("catalog");
   $("catalog-status").textContent=j.preview?"Учебный список автомобилей. Реальные машины не бронируются.":j.cars.length?"Доступные автомобили":"Свободных автомобилей сейчас нет.";
   for(const car of j.cars){
-   const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent=car.model+" · "+car.daily+" ₽/сутки";
+   const b=document.createElement("button");b.type="button";b.className="secondary car-choice";
+   const info=document.createElement("span"),title=document.createElement("strong"),rate=document.createElement("small"),arrow=document.createElement("span");
+   title.textContent=car.model;rate.textContent=car.daily+" ₽ / сутки";arrow.textContent="›";arrow.className="arrow";info.append(title,rate);b.append(info,arrow);
    b.onclick=async()=>{b.disabled=true;try{
     const v=await signApi("select-car",{id:car.id});inviteToken=v.invite;inviteCar=v.car;invalidateDraft();
     for(const id of ["car","model","vin","plate","sts","daily","weekly","authority"])$(id).value=v[id]??"";
-    $("car").readOnly=true;$("vehicle-conditions").hidden=false;$("identity-step").hidden=false;container.replaceChildren();$("catalog-status").textContent="Выбрано: "+v.model+". Проверьте договор и оформите подпись.";
-    $("load-catalog").disabled=true;$("identity-step").scrollIntoView({behavior:"smooth",block:"start"});
+    $("car").readOnly=true;$("vehicle-conditions").open=false;selectedSummary();container.replaceChildren();$("catalog-status").textContent="Выбран автомобиль.";
+    $("load-catalog").disabled=true;showStage("identity-step");
    }catch(e){b.disabled=false;$("catalog-status").textContent="Автомобиль недоступен. Обновите список.";}};
    container.append(b);
   }
@@ -271,12 +291,13 @@ $("scan").onclick=async()=>{
  }
 };
 $("prepare").onclick=()=>{
+ if(busy){setStatus("Дождитесь распознавания или введите данные после его завершения.");return;}
  const val=id=>$(id).value.trim();
  if(inviteToken&&(!inviteCar||val("car")!==inviteCar)){setStatus("Приглашение ещё не проверено. Обновите ссылку у владельца.");return;}
  const internal=russianInternal(),citizenship=countryName();
  if(!val("name")||!citizenship||!internal&&!val("registration-address")||(internal?(!/^\d{4}$/.test(val("series"))||!/^\d{6}$/.test(val("number"))):(!/^[A-ZА-ЯЁ0-9 .-]{2,30}$/iu.test(val("number"))||val("series")&&!/^[A-ZА-ЯЁ0-9 .-]{1,20}$/iu.test(val("series"))))){setStatus("Проверьте гражданство, имя и реквизиты документа.");return;}
  const identity=(internal?"паспорт РФ":"документ, удостоверяющий личность ("+citizenship+")")+" "+[val("series"),val("number")].filter(Boolean).join(" ")+(val("expiry")?", действителен до "+val("expiry"):"");
- if(!val("car")||!val("model")||!val("vin")||!val("plate")||!val("sts")||!val("daily")||!val("weekly")||!val("start")||!val("end")||val("end")<=val("start")){setStatus("Заполните реквизиты машины, обе ставки и срок.");return;}
+ if(!val("car")||!val("model")||!val("vin")||!val("plate")||!val("sts")||!val("daily")||!val("weekly")||!val("start")||!val("end")||val("end")<=val("start")){$("vehicle-conditions").open=true;setStatus("Проверьте реквизиты машины, обе ставки и срок.");return;}
  const values={
  "[ФИО, статус при коммерческой деятельности, серия и номер паспорта из проверенного оригинала, основной телефон]":val("name")+", гражданство "+citizenship+", "+identity+", адрес регистрации "+(val("registration-address")||"не указан")+", телефон "+(val("phone")||"не указан"),
  "[марка, модель, год выпуска, цвет, VIN, госномер, серия и номер СТС, код парка]":val("model")+", VIN "+val("vin")+", госномер "+val("plate")+", СТС "+val("sts")+", код "+val("car"),
@@ -295,11 +316,11 @@ $("prepare").onclick=()=>{
  $("output").textContent=doc.replace(/^#{1,2} /gm,"").replace(/\*\*/g,"");
  $("print").disabled=false;setStatus("Черновик готов. Он не подписан, аренда не началась.");
  setChallenge().catch(()=>resetSign());
- $("output").scrollIntoView({behavior:"smooth"});
+ showStage("review-step");
 };
 $("print").onclick=()=>window.print();
 function clear(){const kept={};if(inviteToken)for(const id of ["car","model","vin","plate","sts","daily","weekly","authority"])kept[id]=$(id).value;
- $("registration-address").value="";$("country").value="RUS";$("doc-type").value="ru-internal";configureDocument();$("mrz-text").value="";resetSign();generation++;try{sessionStorage.removeItem("fa-ocr-running");}catch(_){}if(worker){worker.terminate().catch(()=>{});worker=null;}busy=false;for(const el of document.querySelectorAll("input"))el.value="";for(const [id,value] of Object.entries(kept))$(id).value=value;$("photo").disabled=false;$("scan").disabled=true;$("output").textContent="";$("print").disabled=true;dates();setStatus("Данные удалены из этой страницы.");}
+ $("registration-address").value="";$("country").value="RUS";$("doc-type").value="ru-internal";configureDocument();$("mrz-text").value="";resetSign();generation++;try{sessionStorage.removeItem("fa-ocr-running");}catch(_){}if(worker){worker.terminate().catch(()=>{});worker=null;}busy=false;for(const el of document.querySelectorAll("input"))el.value="";for(const [id,value] of Object.entries(kept))$(id).value=value;$("photo").disabled=false;$("scan").disabled=true;$("output").textContent="";$("print").disabled=true;dates();selectedSummary();showStage("identity-step",false);setStatus("Данные удалены из этой страницы.");}
 $("clear").onclick=clear;
 $("sample").onclick=()=>{clear();for(const [id,value] of Object.entries({name:"ТЕСТОВ ТЕСТ ТЕСТОВИЧ",series:"1234",number:"567890",phone:""}))$(id).value=value;if(inviteCar)$("car").value=inviteCar;setStatus("Подставлены вымышленные реквизиты. Проверьте и сформируйте договор.");};
 for(const el of document.querySelectorAll("input"))if(!["challenge","sign-code","sign-accept","photo"].includes(el.id)){el.addEventListener("input",()=>{if($("output").textContent){resetSign();$("output").textContent="";$("print").disabled=true;setStatus("Данные изменились. Сформируйте новую версию.");}});}
