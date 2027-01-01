@@ -160,19 +160,15 @@ dates();$("start").addEventListener("change",endDate);
 if(location.hash){
  const params=new URLSearchParams(location.hash.slice(1));
  const incoming=params.get("invite")||"";if(/^[A-Za-z0-9_-]{32}$/.test(incoming))inviteToken=incoming;
- if(params.get("car")){$("vehicle-conditions").hidden=false;$("choose-car").hidden=true;}
+ if(params.get("car")){$("vehicle-conditions").hidden=false;$("identity-step").hidden=false;$("registration-start").hidden=true;$("choose-car").hidden=true;}
  history.replaceState(null,"","/contract-local");
  for(const [id,max] of Object.entries({car:32,model:120,vin:17,plate:16,sts:25,daily:12,weekly:12,authority:180})){
   const value=params.get(id);if(value&&value.length<=max)$(id).value=value;
  }
  if(inviteToken)signApi("invite-context",{invite:inviteToken}).then(j=>{inviteCar=j.car_code;$("car").value=inviteCar;$("car").readOnly=true;$("choose-car").hidden=true;}).catch(()=>setStatus("Приглашение недействительно или истекло. Попросите новую ссылку."));
 }
-function identityComplete(){
- const internal=russianInternal(),v=id=>$(id).value.trim();
- return !!(v("name")&&countryName()&&(internal?/^\d{4}$/.test(v("series"))&&/^\d{6}$/.test(v("number")):/^[A-ZА-ЯЁ0-9 .-]{2,30}$/iu.test(v("number"))&&v("registration-address")));
-}
+$("begin-registration").onclick=()=>{$("phone").value=$("prephone").value.trim();$("registration-start").hidden=true;$("choose-car").hidden=false;$("load-catalog").click();};
 $("load-catalog").onclick=async()=>{
- if(!identityComplete()){$("catalog-status").textContent="Сначала заполни данные документа и адрес регистрации (для иностранного водителя).";return;}
  const container=$("catalog-list");container.replaceChildren();$("load-catalog").disabled=true;
  try{
   const j=await signApi("catalog");
@@ -182,8 +178,8 @@ $("load-catalog").onclick=async()=>{
    b.onclick=async()=>{b.disabled=true;try{
     const v=await signApi("select-car",{id:car.id});inviteToken=v.invite;inviteCar=v.car;invalidateDraft();
     for(const id of ["car","model","vin","plate","sts","daily","weekly","authority"])$(id).value=v[id]??"";
-    $("car").readOnly=true;$("vehicle-conditions").hidden=false;container.replaceChildren();$("catalog-status").textContent="Выбрано: "+v.model+". Проверьте договор и оформите подпись.";
-    $("load-catalog").disabled=true;$("prepare").scrollIntoView({behavior:"smooth",block:"center"});
+    $("car").readOnly=true;$("vehicle-conditions").hidden=false;$("identity-step").hidden=false;container.replaceChildren();$("catalog-status").textContent="Выбрано: "+v.model+". Проверьте договор и оформите подпись.";
+    $("load-catalog").disabled=true;$("identity-step").scrollIntoView({behavior:"smooth",block:"start"});
    }catch(e){b.disabled=false;$("catalog-status").textContent="Автомобиль недоступен. Обновите список.";}};
    container.append(b);
   }

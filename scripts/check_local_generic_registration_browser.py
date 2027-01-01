@@ -50,9 +50,10 @@ with sync_playwright() as pw:
  bodies=[]
  d.on("request",lambda r:bodies.append(r.post_data or ""))
  d.goto(url+"/contract-local")
- for k,v in {"name":"ТЕСТОВ ТЕСТ ТЕСТОВИЧ","series":"1234","number":"567890"}.items():d.locator("#"+k).fill(v)
- d.locator("#load-catalog").click()
+ d.locator("#prephone").fill("+79000000000")
+ d.locator("#begin-registration").click()
  d.locator("#catalog-list button").click()
+ for k,v in {"name":"ТЕСТОВ ТЕСТ ТЕСТОВИЧ","series":"1234","number":"567890"}.items():d.locator("#"+k).fill(v)
  assert d.locator("#car").input_value()=="DEMO"
  assert d.locator("#daily").input_value()=="1800"
  d.locator("#prepare").click()
