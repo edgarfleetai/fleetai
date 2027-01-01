@@ -23,7 +23,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, session
 from . import claims, vehicle_status
 from werkzeug.security import check_password_hash
 
-from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, local_contract, local_signing, ops, owner_push, payfix, registration, rent, service, tasks, wialon
+from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, local_contract, local_invite, local_signing, ops, owner_push, payfix, registration, rent, service, tasks, wialon
 
 STATIC = Path(__file__).resolve().parent / "static"
 ACTION_NAMES = {"topup": "Пополнение кошелька водителя", "fine": "Штраф водителю", "assign": "Назначение водителя",
@@ -904,7 +904,8 @@ def create_app(config=None):
     owner_push.register(app, engine, fine_write_engine, enabled=owner_push_enabled,
                         api_owner=api_owner, write_guard=write_guard, static_dir=STATIC)
     local_contract.register(app, STATIC)
-    local_signing.register(app, STATIC, api_owner=api_owner, write_guard=write_guard, same_origin=same_origin)
+    local_invites=local_invite.register(app, api_owner=api_owner, write_guard=write_guard, same_origin=same_origin, link_url=driver_link_url)
+    local_signing.register(app, STATIC, api_owner=api_owner, write_guard=write_guard, same_origin=same_origin, invites=local_invites)
     registration.register(app, engine, fine_write_engine, enabled=registration_enabled,
                           api_owner=api_owner, write_guard=write_guard, same_origin=same_origin,
                           public_url=app.config["PUBLIC_URL"], static_dir=STATIC)

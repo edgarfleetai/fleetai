@@ -30,6 +30,16 @@ with tempfile.TemporaryDirectory() as t:
   assert page.locator("#car").input_value()=="DEMO"
   assert page.locator("#weekly").input_value()=="12600"
   assert "#" not in page.url
+  # New identity after demo autofill must never inherit stale passport numbers.
+  page.locator("#sample").click()
+  page.locator("#series").fill("9999");page.locator("#number").fill("999999")
+  page.locator("details summary").click()
+  page.locator("#mrz-text").fill(line1+"\n"+"9"+line2[1:])
+  page.locator("#mrz-paste").click()
+  assert page.locator("#series").input_value()=="" and page.locator("#number").input_value()==""
+  page.locator("#mrz-text").fill(line1+"\n"+line2)
+  page.locator("#mrz-paste").click()
+  assert page.locator("#series").input_value()=="1234" and page.locator("#number").input_value()=="567890"
   page.locator("#ocr-mode").select_option("mrz");page.locator("#photo").set_input_files(str(photo));page.locator("#scan").click()
   page.locator("#status").get_by_text(__import__("re").compile("Проверьте|Распознавание не удалось")).wait_for(timeout=120000)
   assert page.locator("#status").inner_text().startswith("Проверьте"), (page.locator("#status").inner_text(),errors)

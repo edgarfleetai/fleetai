@@ -1,0 +1,95 @@
+from sqlalchemy import create_engine,text
+from test_dashboard_ai import make_app
+from test_dashboard_v4 import BASE,csrf_headers,fin_dash,login
+from test_dashboard_cabinet import ORIGIN,count
+
+REAL=dict(LOCAL_SIGNING_READY=True,LOCAL_SIGNING_REGION="RU",
+          LOCAL_SIGNING_RULES_APPROVED=True,LOCAL_SIGNING_SINGLE_WORKER=True)
+
+def setup(fin_dash, cfg, code):
+    app=make_app(fin_dash.engine_url,**cfg);o=app.test_client();d=app.test_client();login(o)
+    url="/contract-local/owner/invite"
+    assert d.post(url,base_url=BASE,headers=ORIGIN,json={"car_code":code}).status_code==401
+    r=o.post(url,base_url=BASE,headers=csrf_headers(o),json={"car_code":code});assert r.status_code==200,r.get_data(as_text=True)
+    rules=d.get("/contract-local/signing-status",base_url=BASE).json["rules"]
+    return app,o,d,r.json["invite"],rules
+
+def issue(o,token,purpose,nonce,rules,ok=True):
+    return o.post("/contract-local/owner/issue",base_url=BASE,headers=csrf_headers(o),json={
+        "digest":"a"*64,"nonce":nonce,"originals_checked":True,"approved_document":True,"rules":rules,"invite":token,"purpose":purpose})
+
+def confirm(d,token,purpose,nonce,rules,code):
+    return d.post("/contract-local/sign",base_url=BASE,headers=ORIGIN,json={
+        "digest":"a"*64,"nonce":nonce,"code":code,"accepted_document":True,"rules":rules,"invite":token,"purpose":purpose})
+
+def test_single_preview_invitation_never_creates_real_ticket(fin_dash):
+    app,o,d,token,rules=setup(fin_dash,{"LOCAL_SIGNING_PREVIEW":True},"621")
+    eng=create_engine(fin_dash.engine_url);tickets=count(eng,"auth_driver_tickets");wallet=count(eng,"driver_wallet_transactions")
+    assert issue(o,token,"handover","1"*32,rules).status_code==409
+    c=issue(o,token,"contract","2"*32,rules).json["code"]
+    assert confirm(d,"A"*32,"contract","2"*32,rules,c).status_code==403
+    r=confirm(d,token,"contract","2"*32,rules,c);assert r.status_code==200 and r.json["cabinet_url"] is None
+    h=issue(o,token,"handover","3"*32,rules).json["code"]
+    r=confirm(d,token,"handover","3"*32,rules,h);assert r.status_code==200 and r.json["cabinet_url"]=="/d/demo#cabinet"
+    assert confirm(d,token,"handover","3"*32,rules,h).status_code==409
+    assert count(eng,"auth_driver_tickets")==tickets and count(eng,"driver_wallet_transactions")==wallet
+
+def test_real_preapproved_current_assignment_one_link_to_cabinet(fin_dash):
+    app,o,d,token,rules=setup(fin_dash,REAL,"621")
+    eng=create_engine(fin_dash.engine_url);wallet=count(eng,"driver_wallet_transactions")
+    c=issue(o,token,"contract","2"*32,rules).json["code"]
+    assert confirm(d,token,"contract","2"*32,rules,c).json["cabinet_url"] is None
+    h=issue(o,token,"handover","3"*32,rules).json["code"]
+    r=confirm(d,token,"handover","3"*32,rules,h);assert r.ok if hasattr(r,"ok") else r.status_code==200
+    ticket=r.json["cabinet_url"].split("#token=")[1]
+    assert d.post("/d/login",base_url=BASE,headers=ORIGIN,json={"ticket":ticket}).status_code==200
+    assert d.get("/api/d/me",base_url=BASE).json["car"]["code"]=="621"
+    assert app.test_client().post("/d/login",base_url=BASE,headers=ORIGIN,json={"ticket":ticket}).status_code==401
+    assert count(eng,"driver_wallet_transactions")==wallet
+
+def test_moved_assignment_blocks_invitation(fin_dash):
+    app,o,d,token,rules=setup(fin_dash,REAL,"621");eng=create_engine(fin_dash.engine_url)
+    c=issue(o,token,"contract","2"*32,rules).json["code"]
+    assert confirm(d,token,"contract","2"*32,rules,c).status_code==200
+    with eng.begin() as s:s.execute(text("UPDATE cars SET driver='NEW' WHERE code='621'"))
+    h=issue(o,token,"handover","3"*32,rules).json["code"]
+    assert confirm(d,token,"handover","3"*32,rules,h).status_code==409
+
+def test_generic_preview_catalog_selects_car_and_completes_without_ledger(fin_dash):
+    app=make_app(fin_dash.engine_url,LOCAL_SIGNING_PREVIEW=True)
+    o=app.test_client();d=app.test_client();login(o);eng=create_engine(fin_dash.engine_url)
+    wallet=count(eng,"driver_wallet_transactions");tickets=count(eng,"auth_driver_tickets")
+    rows=d.get("/contract-local/catalog",base_url=BASE).json["cars"]
+    assert rows and all(set(x)=={"id","model","daily","weekly","preview"} for x in rows)
+    selection=d.post("/contract-local/select-car",base_url=BASE,headers=ORIGIN,json={"id":rows[0]["id"]}).json
+    token=selection["invite"]
+    rules=d.get("/contract-local/signing-status",base_url=BASE).json["rules"]
+    assert selection["preview"] and selection["car"]=="DEMO-RIO"
+    response=issue(o,token,"contract","2"*32,rules);assert response.status_code==200
+    assert confirm(d,token,"contract","2"*32,rules,response.json["code"]).status_code==200
+    response=issue(o,token,"handover","3"*32,rules);assert response.status_code==200
+    assert confirm(d,token,"handover","3"*32,rules,response.json["code"]).json["cabinet_url"]=="/d/demo#cabinet"
+    assert count(eng,"driver_wallet_transactions")==wallet and count(eng,"auth_driver_tickets")==tickets
+
+def test_real_catalog_filters_nonfree_and_reserves_one_selection(fin_dash):
+    eng=create_engine(fin_dash.engine_url)
+    with eng.begin() as s:s.execute(text("UPDATE cars SET driver='', status='Свободна', daily_rent=1857 WHERE code='897'"))
+    app=make_app(fin_dash.engine_url,**REAL);d=app.test_client();o=app.test_client();login(o)
+    rows=d.get("/contract-local/catalog",base_url=BASE).json["cars"]
+    assert rows
+    assert all(set(x)=={"id","model","daily","weekly","preview"} for x in rows)
+    item=rows[0]["id"]
+    sel=d.post("/contract-local/select-car",base_url=BASE,headers=ORIGIN,json={"id":item})
+    assert sel.status_code==200,sel.get_data(as_text=True)
+    assert d.post("/contract-local/select-car",base_url=BASE,headers=ORIGIN,json={"id":item}).status_code==409
+    s=sel.json;token=s["invite"];rules=d.get("/contract-local/signing-status",base_url=BASE).json["rules"]
+    c=issue(o,token,"contract","2"*32,rules).json["code"]
+    assert confirm(d,token,"contract","2"*32,rules,c).status_code==200
+    assert issue(o,token,"handover","3"*32,rules).status_code==409 # no existing actual assignment yet
+    with eng.begin() as conn:conn.execute(text("UPDATE cars SET driver='Synthetic assigned driver' WHERE code=:c"),{"c":s["car"]})
+    h=issue(o,token,"handover","3"*32,rules).json["code"]
+    w=count(eng,"driver_wallet_transactions")
+    r=confirm(d,token,"handover","3"*32,rules,h)
+    assert r.status_code==200,r.get_data(as_text=True)
+    assert d.post("/d/login",base_url=BASE,headers=ORIGIN,json={"ticket":r.json["cabinet_url"].split("#token=")[1]}).status_code==200
+    assert count(eng,"driver_wallet_transactions")==w
