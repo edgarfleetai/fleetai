@@ -23,7 +23,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, session
 from . import claims, vehicle_status
 from werkzeug.security import check_password_hash
 
-from . import accrual, actions, assistant, board, cabinet, contracts, data, finance, history, invcab, invnotes, invpdf, invreport, ops, payfix, rent, service, tasks, wialon
+from . import accrual, actions, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, ops, payfix, rent, service, tasks, wialon
 
 STATIC = Path(__file__).resolve().parent / "static"
 ACTION_NAMES = {"topup": "Пополнение кошелька водителя", "fine": "Штраф водителю", "assign": "Назначение водителя",
@@ -81,6 +81,8 @@ def create_app(config=None):
         # Operations are saved by the old FleetAI's own save_operation; point its
         # session factory at this database. Reads keep the read-only engine.
         ops.configure_writes(app.config["DATABASE_URL"])
+    fines_enabled = writes_enabled and not ops_save
+    fines.setup(engine, fines_enabled)
     fails = {}
     cache, cache_lock = {}, threading.Lock()
     CACHE_SECONDS = 150  # warm loop refreshes every ~65 s; writes clear it at once
@@ -129,6 +131,7 @@ def create_app(config=None):
                 ("rent", lambda: rent.rent_overview(engine)),
                 ("journal:90", lambda: finance.journal(engine, 90)))
         cycle = 0
+        last_fine_check = 0
         last_accrual = time.time() - 1740   # first run a minute after start, when the app is fully set up
         while True:
             if writes_enabled and not ops_save and app.config.get("RENT_ACCRUAL", True) \
@@ -141,6 +144,12 @@ def create_app(config=None):
                         clear_cache()
                 except Exception as error:
                     app.logger.warning("rent accrual failed: %s", type(error).__name__)
+            if fines_enabled and time.time() - last_fine_check > 300:
+                last_fine_check = time.time()
+                try:
+                    fines.notify_due(app, engine)
+                except Exception as error:
+                    app.logger.warning("fine reminder failed: %s", type(error).__name__)
             # mileage/maintenance reads Wialon history: every ~10 minutes is enough
             extra = (("service", lambda: service_data()),) if cycle % 12 == 0 else ()
             if writes_enabled and not ops_save:
@@ -197,7 +206,7 @@ def create_app(config=None):
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            "img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if not app.testing:
             resp.headers["Strict-Transport-Security"] = "max-age=31536000"
         resp.headers["Cache-Control"] = "no-store"
@@ -788,6 +797,7 @@ def create_app(config=None):
                   op_ids=history.op_ids_since(engine, before))
         return jsonify(result), status
 
+    fines.register_owner(app, engine, api_owner=api_owner, write_guard=write_guard, enabled=fines_enabled)
     claims.register(app, engine, api_owner=api_owner, write_guard=write_guard, clear_cache=clear_cache,
                     audit=audit, writes_enabled=writes_enabled and not ops_save)
 
