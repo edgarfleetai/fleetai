@@ -132,6 +132,7 @@ function render(){
     ${m.daily_rent?`<div class="row"><span class="muted">Аренда в день</span><span class="v">${rub(m.daily_rent)}</span></div>`:""}
     ${m.debts.map(d=>`<div class="row"><span class="muted">${esc(d.reason)}</span><span class="v" style="color:var(--bad)">${rub(d.balance)}</span></div>`).join("")}
     ${m.contract?`<div class="row"><span class="muted">Договор</span><span class="v"><a href="/api/d/contract.pdf" target="_blank" rel="noopener" style="color:inherit">подписан ${d2(m.contract.signed_at)} · PDF</a></span></div>`:""}</section>`;
+  if(m.alerts?.length)h+=`<section class="card"><h2>Напоминания</h2>${m.alerts.map(a=>`<div class="note warn"><b>${esc(a.title)}</b><br>${esc(a.detail)}</div>`).join("")}</section>`;
   h+=finesHtml(m);
   if(!m.preview){
     const sugg=[];if(debt>0)sugg.push(["Погасить долг",debt]);if(m.daily_rent){sugg.push(["1 день",m.daily_rent]);sugg.push(["7 дней",m.daily_rent*7]);}
@@ -168,7 +169,7 @@ function finesHtml(m){
   <div>УИН: ${esc(f.uin)} · ${esc(FINE_LABEL[f.status]||f.status)}</div>
   ${!m.preview&&f.status==="open"?`<button class="btn" data-fine-paid="${f.id}" style="margin-top:8px">Сообщить об оплате</button>`:""}</div></div>`).join(""):`<p class="muted">Штрафов пока нет.</p>`}
   ${!m.preview?`<p class="muted">Штрафы оплачиваются отдельно от аренды. Оплату проверит диспетчер.</p>
-  ${m.push_ready?`<button class="btn lime wide" id="pushOn">Включить уведомления</button><button class="btn wide" id="pushOff" style="margin-top:8px">Отключить уведомления</button><p class="muted" id="pushMsg">На iPhone откройте кабинет с домашнего экрана.</p>`:""}`:""}</section>`;
+  ${m.push_ready?`<button class="btn lime wide" id="pushOn">Включить уведомления (аренда, штрафы, ТО)</button><button class="btn wide" id="pushOff" style="margin-top:8px">Отключить уведомления</button><p class="muted" id="pushMsg">На iPhone откройте кабинет с домашнего экрана.</p>`:""}`:""}</section>`;
 }
 async function reportFine(id){
   if(!confirm("Вы уже оплатили этот штраф? Диспетчер проверит оплату."))return;
@@ -179,6 +180,13 @@ async function reportFine(id){
   }catch(e){alert(e.message);}
 }
 function pushKey(s){const str=atob(s.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-s.length%4)%4));return Uint8Array.from(str,c=>c.charCodeAt(0));}
+async function alertWorkerReady(reg){
+  try{await reg.update();}catch(_){}
+  if(!reg.active)return false;
+  return new Promise(resolve=>{const channel=new MessageChannel(),timer=setTimeout(()=>resolve(false),1800);
+    channel.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data?.version===2);};
+    reg.active.postMessage("alert-version",[channel.port2]);});
+}
 async function driverPush(enable){
   const say=t=>{$("#pushMsg").textContent=t;};
   if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window))return say("Добавьте кабинет на домашний экран и откройте его оттуда на поддерживаемом устройстве.");
@@ -192,9 +200,9 @@ async function driverPush(enable){
       const res=await fetch("/api/d/push",{credentials:"same-origin"}),j=await res.json();
       if(!res.ok||!j.ok)throw Error("Уведомления пока не настроены");
       if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushKey(j.public_key)});
-      const r=await fetch("/api/d/push",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF":ME.csrf},body:JSON.stringify(sub.toJSON())});
+      const r=await fetch("/api/d/push",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF":ME.csrf},body:JSON.stringify({...sub.toJSON(),alerts_v2:await alertWorkerReady(reg)})});
       if(!r.ok)throw Error("Не удалось сохранить уведомления");
-      say("Уведомления включены.");
+      say("Уведомления включены. Если кабинет обновлялся, откройте его заново и нажмите кнопку ещё раз.");
     } else {
       if(sub){const r=await fetch("/api/d/push",{method:"DELETE",headers:{"Content-Type":"application/json","X-CSRF":ME.csrf},body:JSON.stringify({endpoint:sub.endpoint})});if(!r.ok)throw Error("Не удалось отключить уведомления");await sub.unsubscribe();}
       say("Уведомления отключены.");

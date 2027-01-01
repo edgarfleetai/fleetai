@@ -23,7 +23,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, session
 from . import claims, vehicle_status
 from werkzeug.security import check_password_hash
 
-from . import accrual, actions, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, ops, payfix, rent, service, tasks, wialon
+from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, ops, payfix, rent, service, tasks, wialon
 
 STATIC = Path(__file__).resolve().parent / "static"
 ACTION_NAMES = {"topup": "Пополнение кошелька водителя", "fine": "Штраф водителю", "assign": "Назначение водителя",
@@ -95,6 +95,14 @@ def create_app(config=None):
             app.logger.warning("fine storage unavailable: %s", type(error).__name__)
             fines_enabled = False  # keep the rest of the dispatch site available
 
+    alerts_enabled = bool(writes_enabled and not ops_save and fine_write_engine is not None)
+    if alerts_enabled:
+        try:
+            alerts.setup(fine_write_engine)
+        except SQLAlchemyError as error:
+            app.logger.warning("alert storage unavailable: %s", type(error).__name__)
+            alerts_enabled = False
+
     fails = {}
     cache, cache_lock = {}, threading.Lock()
     CACHE_SECONDS = 150  # warm loop refreshes every ~65 s; writes clear it at once
@@ -162,6 +170,11 @@ def create_app(config=None):
                     fines.notify_due(app, fine_write_engine)
                 except Exception as error:
                     app.logger.warning("fine reminder failed: %s", type(error).__name__)
+                if alerts_enabled:
+                    try:
+                        alerts.notify_drivers(app, fine_write_engine, fresh("service") or {})
+                    except Exception as error:
+                        app.logger.warning("driver alert failed: %s", type(error).__name__)
             # mileage/maintenance reads Wialon history: every ~10 minutes is enough
             extra = (("service", lambda: service_data()),) if cycle % 12 == 0 else ()
             if writes_enabled and not ops_save:
@@ -269,7 +282,8 @@ def create_app(config=None):
     driver_link_url = cabinet.register(app, engine, same_origin=same_origin, public_url=app.config["PUBLIC_URL"],
                                        writes_enabled=writes_enabled and not ops_save, static_dir=STATIC,
                                        current_owner=current_owner, fines_enabled=fines_enabled,
-                                       fine_write_engine=fine_write_engine)
+                                       fine_write_engine=fine_write_engine, alerts_enabled=alerts_enabled,
+                                       alert_service=lambda: fresh("service") or {})
 
     def investor_report_bundle(key, idx):
         """(report, owner's notes, {code: "model · plate"}) for one period, or None if he has no cars."""
@@ -809,6 +823,33 @@ def create_app(config=None):
                   ", ".join(f"{k}={v}" for k, v in shown.items()), car=car,
                   op_ids=history.op_ids_since(engine, before))
         return jsonify(result), status
+
+    def alert_summary():
+        from datetime import datetime
+        from sqlalchemy.orm import Session as AlertSession
+        now = datetime.now(alerts.MSK)
+        rent_data = cached("rent", lambda: rent.rent_overview(engine))
+        finance_data = cached("finance:current", lambda: finance.fleet_finance(engine, "current"))
+        service_snapshot = fresh("service") or {}
+        repair_data = cached("alert_repairs", lambda: finance.repairs(engine, days=90))
+        def get_positions():
+            units, error = wialon_fetch()
+            cars = data.load_fleet(engine)["cars"]
+            return {"ok": error is None, "error": error, "units": data.match_units_to_cars(units, cars),
+                    "generated_at": int(time.time())}
+        position_data = cached("alert_positions", get_positions)
+        rows = alerts.collect(engine, rent_data["rentals"], service_snapshot, repair_data,
+                              position_data, finance_data, now)
+        with AlertSession(engine) as s:
+            cfg, ds = alerts.settings(s), alerts.deadlines(s)
+        return {"alerts": rows, "settings": cfg, "deadlines": ds,
+                "cars": [{"code":r["code"]} for r in rent_data["rentals"]],
+                "generated_at":now.isoformat(),
+                "sources":{"service":bool(service_snapshot) and not bool(service_snapshot.get("error")),
+                           "gps":bool(position_data.get("ok"))}}
+
+    alerts.register(app, engine, fine_write_engine, enabled=alerts_enabled,
+                    api_owner=api_owner, write_guard=write_guard, load_summary=alert_summary)
 
     fines.register_owner(app, engine, write_engine=fine_write_engine,
                          api_owner=api_owner, write_guard=write_guard, enabled=fines_enabled)
