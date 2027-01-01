@@ -73,3 +73,53 @@ Test invite, rejected cross-origin writes, missing/wrong signatures, same-car
 and identity checks, identity-field allowlist, stored contact erasure, expiry
 purge and actual cabinet login. Then perform a separate owner-approved staged
 rollout on the verified Russian service, not on current Render.
+
+## Current one-link, single-code driver app (2027-01-02)
+
+The published route is `/contract-local`, with local-only document recognition
+and PDF formation, shared free-car catalog, one owner-confirmed contract code,
+seven photos, driver confirmation of the photo checklist, and access to the
+existing driver cabinet. The old persistent contact-registration route remains
+disabled and is not required for this app.
+
+The real-mode implementation now accepts the actual owner's explicit assignment
+authorization when issuing the one-time contract code; a service identifier
+can be generated without typing a passport, phone, or full name on the server.
+The app executes the same existing locked assignment and work-status operations
+in a single transaction **only after the driver confirms the vehicle photos**,
+starts with zero only if the previous balance and deposit are zero, preserves
+both stored rates, and issues a current-assignment-scoped driver ticket. No
+bank credentials, payment handling, rent formulas or existing assignments are
+changed. A changed assignment/epoch, nonzero residual wallet/deposit, changed
+tariff, foreign downtime or inconsistent status blocks the handoff. Retry of
+the same digest does not create another assignment or opening balance. A
+photo checklist receipt proves exactly what the driver confirmed; it is not a
+second owner signature. Existing owner-issued cabinet links remain supported.
+
+### Activation checklist (NOT enabled on current foreign production)
+
+- Confirm the actual storage jurisdiction and documented lawful handling of
+  identity, operational driver IDs, vehicle photoacts and signed documents.
+  Passport scans and raw identity fields remain entirely on the driver's
+  device. Signed PDF copies are retained separately in a verified lawful
+  repository/local device. A random service identifier minimizes exposure but
+  is not automatically anonymization if an operator can link it to a person.
+- Verify the agreed simple-electronic-signature rules and the complete final
+  contract/lessor/vehicle details against applicable Russian requirements.
+  Current project contract is a draft; a server digest/code receipt alone
+  does not establish that the legal rules were approved.
+- Keep the existing foreign Render deployment in preview until these checks
+  are resolved; no configuration flag can turn a foreign database into a
+  Russia-located database. Do not falsely set the geographic attestation.
+- On the verified compliant deployment only, owner authorizes real operation,
+  configure `DASHBOARD_LOCAL_SIGNING_READY=1`,
+  `DASHBOARD_LOCAL_SIGNING_REGION=RU`,
+  `DASHBOARD_LOCAL_SIGNING_RULES_APPROVED=1`,
+  `DASHBOARD_LOCAL_SIGNING_SINGLE_WORKER=1`; retain the existing
+  bank integration and deployment write protections. Actual owner code issuance
+  from the free-car catalog requires explicit authorization of assignment and
+  commencement of the existing rent schedule. Never run real assignment tests
+  against production: use `scripts/check_local_real_registration_browser.py`.
+- With the owner present, pilot an actual free car only after verifying the
+  signed-copy handling, data arrangement, zero prior balance/deposit and the
+  live payment readiness. Do not initiate a bank payment as an automated test.

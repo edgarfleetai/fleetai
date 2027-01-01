@@ -59,8 +59,8 @@ async function create(documentText,receipt,photos=[]){
  for(const line of documentText.split("\n")){if(!line.trim()){y+=12;continue;}paragraph(line,/^(#{1,6}\s|\*\*|АКТ [А-Я])/.test(line));}
  if(receipt){
   paragraph("Квитанция подтверждения",true);
-  paragraph(receipt.kind==="test-only-photo-check"?"Водитель подтвердил фотоконтроль. Владелец отдельно фотоакт не подписывал.":receipt.kind==="test-only-not-signature"?"Учебный код подтверждён. Документ юридически не подписан.":"Подтверждение одноразовым кодом получено.");
-  paragraph((receipt.kind==="test-only-photo-check"?"Ранее подтверждённый договор: ":"Подтверждение владельца: ")+formatTime(receipt.owner_confirmed_at));
+  paragraph(["test-only-photo-check","driver-photo-check-evidence"].includes(receipt.kind)?"Водитель подтвердил фотоконтроль. Владелец отдельно фотоакт не подписывал.":receipt.kind==="test-only-not-signature"?"Учебный код подтверждён. Документ юридически не подписан.":"Подтверждение одноразовым кодом получено.");
+  paragraph((["test-only-photo-check","driver-photo-check-evidence"].includes(receipt.kind)?"Ранее подтверждённый договор: ":"Подтверждение владельца: ")+formatTime(receipt.owner_confirmed_at));
   paragraph("Подтверждение водителя: "+formatTime(receipt.driver_confirmed_at));
   paragraph("Номер: "+receipt.nonce);
   paragraph("Контрольная сумма SHA-256: "+receipt.digest);

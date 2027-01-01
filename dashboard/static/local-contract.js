@@ -108,7 +108,7 @@ for(const id of ["prephone","phone"]){
  });
  input.addEventListener("blur",()=>{if(["+7","+"].includes(input.value))input.value="";});
 }
-let template="",worker=null,generation=0,busy=false,inviteToken="",inviteCar="",contractNumber="",contractDate="";
+let template="",worker=null,generation=0,busy=false,inviteToken="",inviteCar="",contractNumber="",contractDate="",publicSelection=false;
 let signingReady=false,previewMode=false,rules="",proof=null,lockedText="",challenge=null,signEpoch=0;
 const pdfExport=FleetPdf.exportControl($("download-pdf"),$("pdf-status"));
 const stages=["registration-start","choose-car","identity-step","review-step","signing","signed-step"];
@@ -228,9 +228,9 @@ $("load-catalog").onclick=async()=>{
    const info=document.createElement("span"),title=document.createElement("strong"),rate=document.createElement("small"),arrow=document.createElement("span");
    title.textContent=car.model;rate.textContent=car.daily+" ₽ / сутки";arrow.textContent="›";arrow.className="arrow";info.append(title,rate);b.append(info,arrow);
    b.onclick=async()=>{b.disabled=true;try{
-    const v=await signApi("select-car",{id:car.id});inviteToken=v.invite;inviteCar=v.car;invalidateDraft();
+    const v=await signApi("select-car",{id:car.id});inviteToken=v.invite;inviteCar=v.car;publicSelection=true;invalidateDraft();
     for(const id of ["car","model","vin","plate","sts","daily","weekly","authority"])$(id).value=v[id]??"";
-    $("car").readOnly=true;$("vehicle-conditions").open=false;selectedSummary();container.replaceChildren();$("catalog-status").textContent="Выбран автомобиль.";
+    $("car").readOnly=true;$("vehicle-conditions").open=false;if(!v.preview){for(const id of ["model","vin","plate","sts","daily","weekly","authority"])$(id).readOnly=true;}selectedSummary();container.replaceChildren();$("catalog-status").textContent="Выбран автомобиль.";
     $("load-catalog").disabled=true;showStage("identity-step");
    }catch(e){b.disabled=false;$("catalog-status").textContent="Автомобиль недоступен. Обновите список.";}};
    container.append(b);
@@ -322,7 +322,7 @@ $("prepare").onclick=()=>{
  const internal=russianInternal(),citizenship=countryName();
  if(!val("name")||!citizenship||!internal&&!val("registration-address")||(internal?(!/^\d{4}$/.test(val("series"))||!/^\d{6}$/.test(val("number"))):(!/^[A-ZА-ЯЁ0-9 .-]{2,30}$/iu.test(val("number"))||val("series")&&!/^[A-ZА-ЯЁ0-9 .-]{1,20}$/iu.test(val("series"))))){setStatus("Проверьте гражданство, имя и реквизиты документа.");return;}
  const identity=(internal?"паспорт РФ":"документ, удостоверяющий личность ("+citizenship+")")+" "+[val("series"),val("number")].filter(Boolean).join(" ")+(val("expiry")?", действителен до "+val("expiry"):"");
- if(!val("car")||!val("model")||!val("vin")||!val("plate")||!val("sts")||!val("daily")||!val("weekly")||!val("start")||!val("end")||val("end")<=val("start")){$("vehicle-conditions").open=true;setStatus("Проверьте реквизиты машины, обе ставки и срок.");return;}
+ if(!val("car")||!val("model")||!val("vin")||!val("plate")||!val("sts")||!val("daily")||!val("weekly")||!val("start")||!val("end")||val("end")<=val("start")){$("vehicle-conditions").open=true;setStatus(publicSelection&&!previewMode?"В карточке машины не заполнены реквизиты или ставки. Сообщите владельцу.":"Проверьте реквизиты машины, обе ставки и срок.");return;}
  const today=todayMoscow();
  if(!contractNumber||today!==contractDate){contractDate=today;contractNumber="КП-"+today.replace(/-/g,"")+"-"+hex(crypto.getRandomValues(new Uint8Array(5))).toUpperCase();}
  const displayDate=today.split("-").reverse().join(".");
