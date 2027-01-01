@@ -117,3 +117,49 @@ def test_manifest_and_page(fin_dash):
     assert m.mimetype=="application/manifest+json" and m.get_json()["start_url"]=="/d"
     assert c.get("/driver-sw.js",base_url=BASE).headers["Service-Worker-Allowed"]=="/d"
     assert b"driver-manifest.webmanifest" in c.get("/d",base_url=BASE).data
+
+
+def test_dashboard_fines_never_write_through_read_only_engine(fin_dash, monkeypatch):
+    """Match production: the dashboard engine's transactions are explicitly read-only."""
+    from sqlalchemy import create_engine, event
+    from dashboard import data
+    from test_dashboard_ai import make_app
+    from test_dashboard_v4 import login
+    read = create_engine(fin_dash.engine_url)
+    @event.listens_for(read, "connect")
+    def readonly(dbapi_conn, _):
+        dbapi_conn.execute("PRAGMA query_only=ON")
+    monkeypatch.setattr(data, "make_engine", lambda url: read)
+    # Force the startup to exercise DDL; the fixture created these tables already.
+    with create_engine(fin_dash.engine_url).begin() as c:
+        c.execute(text("DROP TABLE dashboard_fine_push_subscriptions"))
+        c.execute(text("DROP TABLE dashboard_fines"))
+    app = make_app(fin_dash.engine_url, PUSH_PUBLIC_KEY="test", PUSH_PRIVATE_KEY="test",
+                   PUSH_SUBJECT="https://example.invalid")
+    owner = app.test_client()
+    login(owner)
+    fid = create(owner)
+    assert publish(owner, fid).status_code == 200
+    assert owner.get("/api/v4/fines", base_url=BASE).get_json()["fines"][0]["id"] == fid
+    d = driver(app, owner)
+    me = d.get("/api/d/me", base_url=BASE).get_json()
+    assert me["fines"][0]["id"] == fid
+    assert d.post(f"/api/d/fines/{fid}/reported", base_url=BASE,
+                  headers={**ORIGIN, "X-CSRF":me["csrf"]}).status_code == 200
+
+
+def test_fine_storage_failure_keeps_dashboard_and_cabinet_working(fin_dash, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from test_dashboard_ai import make_app
+    from test_dashboard_v4 import login
+    def fail(*args):
+        raise OperationalError("DDL", {}, RuntimeError("no permissions"))
+    monkeypatch.setattr(fines, "setup", fail)
+    app = make_app(fin_dash.engine_url)
+    owner = app.test_client()
+    login(owner)
+    assert owner.get("/api/v4/fleet", base_url=BASE).status_code == 200
+    assert owner.get("/api/v4/fines", base_url=BASE).status_code == 503
+    d = driver(app, owner)
+    me = d.get("/api/d/me", base_url=BASE).get_json()
+    assert me["ok"] and not me["push_ready"] and me["fines"] == []

@@ -48,7 +48,8 @@ def _tbank_init(amount_rub, order_id, description, back_url):
     return result
 
 
-def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir, current_owner):
+def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir, current_owner,
+             fines_enabled=False, fine_write_engine=None):
     from fleetai import auth as fa
     from fleetai import db as fleet_db
     from fleetai.auth_models import AuthSession, DriverTicket
@@ -176,12 +177,13 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
                     car = s.query(Car).filter(func.trim(Car.code) == preview.strip()).first()
                     if car is None or not (car.driver or "").strip():
                         abort(404)
-                    return jsonify(ok=True, preview=True, pay_ready=False, csrf="", fines=fines.list_mine(s, car, fa._epoch(s, car.code)), **snapshot(s, car))
+                    return jsonify(ok=True, preview=True, pay_ready=False, csrf="", fines=fines.list_mine(s, car, fa._epoch(s, car.code)) if fines_enabled else [], **snapshot(s, car))
                 car, row = open_car(s)
                 if car is None:
                     return gone()
                 out = dict(ok=True, preview=False, pay_ready=pay_ready(), csrf=row.csrf_token,
-                           fines=fines.list_mine(s, car, row.epoch), push_ready=bool(writes_enabled and fines.push_config(app)),
+                           fines=fines.list_mine(s, car, row.epoch) if fines_enabled else [],
+                           push_ready=bool(fines_enabled and fines.push_config(app)),
                            **snapshot(s, car))
             finally:
                 s.rollback()          # read only: releases the row lock, writes nothing
@@ -257,7 +259,8 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
         resp.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="Lax")
         return resp
 
-    fines.register_driver(app, engine, open_car=open_car, gone=gone, csrf_ok=csrf_ok, enabled=writes_enabled, static_dir=static_dir)
+    fines.register_driver(app, fine_write_engine, open_car=open_car, gone=gone, csrf_ok=csrf_ok,
+                          enabled=fines_enabled, static_dir=static_dir)
     claims.register_driver(app, open_car=open_car, gone=gone, csrf_ok=csrf_ok, writes_enabled=writes_enabled)
 
     def link_url(raw):
