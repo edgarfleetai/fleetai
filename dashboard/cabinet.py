@@ -20,7 +20,7 @@ from urllib.parse import quote
 from flask import abort, jsonify, request, send_file
 from sqlalchemy import func, text, update
 
-from . import claims, fines
+from . import alerts, claims, fines
 
 COOKIE = "__Host-fa4d"
 MAX_PAYMENT = 200_000
@@ -49,7 +49,7 @@ def _tbank_init(amount_rub, order_id, description, back_url):
 
 
 def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir, current_owner,
-             fines_enabled=False, fine_write_engine=None):
+             fines_enabled=False, fine_write_engine=None, alerts_enabled=False, alert_service=lambda: {}):
     from fleetai import auth as fa
     from fleetai import db as fleet_db
     from fleetai.auth_models import AuthSession, DriverTicket
@@ -177,12 +177,15 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
                     car = s.query(Car).filter(func.trim(Car.code) == preview.strip()).first()
                     if car is None or not (car.driver or "").strip():
                         abort(404)
-                    return jsonify(ok=True, preview=True, pay_ready=False, csrf="", fines=fines.list_mine(s, car, fa._epoch(s, car.code)) if fines_enabled else [], **snapshot(s, car))
+                    return jsonify(ok=True, preview=True, pay_ready=False, csrf="", fines=fines.list_mine(s, car, fa._epoch(s, car.code)) if fines_enabled else [],
+                                   alerts=alerts.driver_cards(s,car,alert_service(),datetime.now(alerts.MSK)) if alerts_enabled else [],
+                                   **snapshot(s, car))
                 car, row = open_car(s)
                 if car is None:
                     return gone()
                 out = dict(ok=True, preview=False, pay_ready=pay_ready(), csrf=row.csrf_token,
                            fines=fines.list_mine(s, car, row.epoch) if fines_enabled else [],
+                           alerts=alerts.driver_cards(s,car,alert_service(),datetime.now(alerts.MSK)) if alerts_enabled else [],
                            push_ready=bool(fines_enabled and fines.push_config(app)),
                            **snapshot(s, car))
             finally:
@@ -260,7 +263,7 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
         return resp
 
     fines.register_driver(app, fine_write_engine, open_car=open_car, gone=gone, csrf_ok=csrf_ok,
-                          enabled=fines_enabled, static_dir=static_dir)
+                          enabled=fines_enabled, static_dir=static_dir, alerts_enabled=alerts_enabled)
     claims.register_driver(app, open_car=open_car, gone=gone, csrf_ok=csrf_ok, writes_enabled=writes_enabled)
 
     def link_url(raw):

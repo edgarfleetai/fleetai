@@ -286,7 +286,7 @@ def key_bytes(s, size):
         return False
 
 
-def register_driver(app, engine, *, open_car, gone, csrf_ok, enabled, static_dir):
+def register_driver(app, engine, *, open_car, gone, csrf_ok, enabled, static_dir, alerts_enabled=False):
     @app.get("/driver-manifest.webmanifest")
     def driver_manifest():
         resp = jsonify(name="Клевер Парк — водитель", short_name="Клевер Парк", id="/d",
@@ -365,11 +365,15 @@ def register_driver(app, engine, *, open_car, gone, csrf_ok, enabled, static_dir
                 sub.last_signature, sub.last_day, sub.last_attempt = "", "", 0
             sub.endpoint, sub.p256dh, sub.auth_key = endpoint, keys["p256dh"], keys["auth"]
             sub.session_hash, sub.car_code, sub.driver_name, sub.epoch = row.token_hash, car.code, car.driver, row.epoch
+            if alerts_enabled and data.get("alerts_v2") is True:
+                from . import alerts
+                s.flush()
+                alerts.enable_driver(s,sub)
             s.commit()
         return jsonify(ok=True)
 
 
-def send_push(app, sub):
+def send_push(app, sub, *, kind="fine"):
     from pywebpush import webpush
     import requests
 
@@ -382,7 +386,7 @@ def send_push(app, sub):
     public, private, subject = push_config(app)
     with NoRedirectSession() as session:
         webpush(subscription_info={"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth_key}},
-                data=json.dumps({"title": "Клевер Парк", "body": "Проверьте штрафы в личном кабинете."}, ensure_ascii=False),
+                data=json.dumps({"kind": kind}, ensure_ascii=False),
                 vapid_private_key=private, vapid_claims={"sub": subject}, ttl=300, timeout=5,
                 requests_session=session)
 

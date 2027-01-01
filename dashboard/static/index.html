@@ -455,7 +455,7 @@ function stackBars(){const W=640,H=230,pl=44,pb=24,pt=10;const keys=["park","ily
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Поступления по собственникам по месяцам">${out}</svg></div>`;}
 
 /* ===== navigation with sliding pill ===== */
-const NAV=[["home","Главная"],["notebook","Блокнот"],["cars","Автомобили"],["rent","Аренда"],["fines","Штрафы"],["finance","Финансы"],["investors","Инвесторы"],["repairs","Ремонты"],["contracts","Договоры"],["tasks","Задачи"],["monitor","Мониторинг"],["settings","Настройки"]];
+const NAV=[["home","Главная"],["notebook","Блокнот"],["cars","Автомобили"],["rent","Аренда"],["fines","Штрафы"],["alerts","Уведомления"],["finance","Финансы"],["investors","Инвесторы"],["repairs","Ремонты"],["contracts","Договоры"],["tasks","Задачи"],["monitor","Мониторинг"],["settings","Настройки"]];
 $("#nav").insertAdjacentHTML("beforeend",NAV.map(([k,l])=>`<a href="#${k}" data-k="${k}">${l}</a>`).join(""));
 let prevL=null;
 function movePill(instant){const a=$("#nav a.on");const ind=$("#ind");if(!a)return;const nav=$("#nav");const L0=a.offsetLeft,R0=a.offsetLeft+a.offsetWidth;
@@ -474,6 +474,30 @@ addEventListener("resize",()=>movePill(true));
 
 /* ===== views ===== */
 const VIEWS={};
+const ALERT_GROUPS={balance:"Баланс и аренда",repairs:"Ремонты и ТО",fleet:"Контроль парка"};
+const ALERT_SEV={critical:"Срочно",warning:"Внимание",info:"Информация"};
+const ALERT_DEADLINES={repair:"Плановый конец ремонта",insurance:"ОСАГО / КАСКО",inspection:"ТО / диагностическая карта",license:"Разрешение / документ",other:"Другое"};
+const ALERT_PREFS={balance:"Баланс и аренда в сводке",repairs:"Ремонты и ТО в сводке",fleet:"Контроль парка в сводке",driver_balance:"Водителям: низкий баланс",driver_service:"Водителям: плановое ТО",driver_payment:"Водителям: подтверждение пополнения"};
+VIEWS.alerts=async function(){
+  $("#page").innerHTML='<section class="panel glass"><header><h2>Уведомления</h2></header><div class="pbody">Загрузка…</div></section>';
+  let r;try{r=await getJSON("/api/v4/alerts");}catch(e){$("#page").innerHTML='<section class="panel glass"><header><h2>Уведомления</h2></header><div class="pbody">Не удалось загрузить. Повторите позже.</div></section>';return;}
+  if(location.hash!=="#alerts")return;
+  const list=r.alerts||[];
+  $("#page").innerHTML=`<section class="panel glass"><header><h2>Уведомления парка</h2><span>${list.length} · ${list.filter(a=>a.severity==="critical").length} срочно</span></header>
+  <div class="pbody"><small style="color:var(--muted)">Только действия и исключения. Балансы и статусы отображаются из действующего учёта. Ничего не списывается автоматически.</small>
+  ${!r.sources?.service||!r.sources?.gps?`<div class="note warn">Не все данные доступны: ${!r.sources?.service?"ТО ":""}${!r.sources?.gps?"GPS":""}. Не делаем выводы о конкретной машине без подтверждения.</div>`:""}</div><div class="list">
+  ${list.length?list.map(a=>`<div class="row" style="gap:10px;flex-wrap:wrap"><div class="t"><div><b>${esc(a.car||"Парк")}</b> · <span class="tag ${a.severity==="critical"?"t-bad":a.severity==="warning"?"t-warn":"t-mute"}">${esc(ALERT_SEV[a.severity]||a.severity)}</span> · ${esc(a.title)}</div><div>${esc(ALERT_GROUPS[a.group]||"")} · ${esc(a.detail||"")}</div></div><a class="btn" href="${esc(a.href)}">Открыть</a></div>`).join(""):'<div class="pbody">Нет подтверждённых проблем по доступным данным.</div>'}</div></section>
+  <section class="panel glass"><header><h2>Сроки ремонта и документов</h2></header><div class="pbody"><p class="note">Укажи реальную дату истечения или плановый срок. Неизвестные даты не придумываются.</p>
+  <form id="alertDeadline" style="display:grid;gap:8px;max-width:480px"><label>Машина <select name="car" required><option value="">Выбрать</option>${(r.cars||[]).map(c=>`<option value="${esc(c.code)}">${esc(c.code)}</option>`).join("")}</select></label><label>Тип <select name="kind">${Object.entries(ALERT_DEADLINES).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></label><label>Название (например, ОСАГО) <input name="label" maxlength="120"></label><label>Срок <input name="due_date" type="date" required></label><button class="btn lime">Сохранить срок</button></form></div>
+  <div class="list">${(r.deadlines||[]).map(d=>`<div class="row"><div class="t"><div><b>${esc(d.car)}</b> · ${esc(ALERT_DEADLINES[d.kind]||d.kind)} · ${esc(d.label||"")}</div><div>${esc(d.due_date)}</div></div><button class="btn" data-alert-remove="${d.id}">Удалить срок</button></div>`).join("")}</div></section>
+  <section class="panel glass"><header><h2>Настройки уведомлений</h2></header><div class="pbody"><form id="alertPrefs" style="display:grid;gap:10px">${Object.entries(ALERT_PREFS).map(([k,label])=>`<label><input type="checkbox" name="${k}" ${r.settings?.[k]?"checked":""}> ${label}</label>`).join("")}<button class="btn lime">Сохранить настройки</button></form></div></section>`;
+  async function post(url,data){const res=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"X-CSRF":CSRF,"Content-Type":"application/json"},body:JSON.stringify({data})});const j=await res.json().catch(()=>({}));if(!res.ok||!j.ok)throw Error(j.message||"Не удалось сохранить");return j;}
+  const bind=(sel,fn)=>{$(sel).onsubmit=async e=>{e.preventDefault();const btn=e.target.querySelector("button");btn.disabled=true;try{await fn(e.target);await VIEWS.alerts();}catch(e){toast(e.message);btn.disabled=false;}};};
+  bind("#alertPrefs",f=>post("/api/v4/alerts/settings",Object.fromEntries(Object.keys(ALERT_PREFS).map(k=>[k,f.elements[k].checked]))));
+  bind("#alertDeadline",f=>post("/api/v4/alerts/deadlines",Object.fromEntries(new FormData(f))));
+  document.querySelectorAll("[data-alert-remove]").forEach(b=>b.onclick=async()=>{if(!confirm("Удалить только напоминание о сроке?"))return;try{await post("/api/v4/alerts/deadlines/"+b.dataset.alertRemove+"/delete",{});await VIEWS.alerts();}catch(e){toast(e.message);}});
+};
+
 const FINE_ST={draft:"Нужно проверить",open:"К оплате",reported:"Водитель сообщил об оплате",paid:"Оплачен",cancelled:"Отменён"};
 const fineMoney=k=>k===null||k===undefined?"—":new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",minimumFractionDigits:0,maximumFractionDigits:2}).format(k/100);
 VIEWS.fines=async function(){
