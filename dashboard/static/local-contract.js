@@ -21,7 +21,36 @@ function parsePassport(text){
   const m=upper.match(/(?:^|[^\d])(?:([0-9]{2})[ \n-]+([0-9]{2})|([0-9]{4}))[ \n-]+([0-9]{6})(?![0-9])/);
   return {name:last&&first?[last,first,middle].filter(Boolean).join(" "):"",series:m?(m[3]||m[1]+m[2]):"",number:m?m[4]:""};
 }
-if(typeof module!=="undefined"){module.exports={parsePassport};return;}
+// Russian internal passport MRZ, MVD order 773, Appendix 24.
+function parseRussianMRZ(text){
+ const empty={name:"",series:"",number:""};
+ const alphabet="ABVGDE2JZIQKLMNOPRSTUFHC34WXY9678";
+ const cyr="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ";
+ const similar={"А":"A","В":"B","С":"C","Е":"E","Н":"H","К":"K","М":"M","О":"O","Р":"P","Т":"T","Х":"X","У":"Y","І":"I"};
+ const lines=String(text||"").toUpperCase().split(/\n/).map(x=>x.replace(/[«‹›»〈〉]/g,"<").replace(/[А-ЯЁІ]/g,c=>similar[c]||c).replace(/\s/g,"").replace(/[^A-Z0-9<]/g,"")).filter(Boolean);
+ const result={...empty};
+ const top=lines.find(x=>x.startsWith("PNRUS")&&x.length>=15&&x.length<=44&&x.includes("<<"));
+ if(top){
+  const payload=top.slice(5).replace(/<+$/,""),parts=payload.split("<<");
+  const decode=v=>[...v].map(c=>c==="<"?" ":cyr[alphabet.indexOf(c)]||"?").join("").trim();
+  if(parts.length===2){
+   const last=decode(parts[0]),rest=decode(parts[1]);
+   if(last&&rest&&!last.includes("?")&&!rest.includes("?")&&last.length>=2&&rest.length>=2)result.name=last+" "+rest;
+  }
+ }
+ const digit=c=>({"O":"0","Q":"0","D":"0","I":"1","L":"1","Z":"2","S":"5","G":"6","B":"8"}[c]||c);
+ const check=v=>[...v].reduce((n,c,i)=>n+(c==="<"?0:Number(c))*[7,3,1][i%3],0)%10;
+ for(const raw of lines){
+  if(raw.length!==44||!/^RU[S5]$/.test(raw.slice(10,13)))continue;
+  const first=[...raw.slice(0,10)].map(digit).join(""),birth=[...raw.slice(13,20)].map(digit).join(""),extra=[...raw.slice(28,44)].map(digit).join("");
+  if(!/^\d{10}$/.test(first)||!/^\d{7}$/.test(birth)||!/^[MF]$/.test(raw[20])||!/^<{7}$/.test(raw.slice(21,28))||!/^\d{13}<\d{2}$/.test(extra))continue;
+  if(check(first.slice(0,9))!==Number(first[9])||check(birth.slice(0,6))!==Number(birth[6])||check(extra.slice(0,14))!==Number(extra[14]))continue;
+  if(check(first+birth+raw.slice(21,28)+extra.slice(0,15))!==Number(extra[15]))continue;
+  result.series=first.slice(0,3)+extra[0];result.number=first.slice(3,9);break;
+ }
+ return result;
+}
+if(typeof module!=="undefined"){module.exports={parsePassport,parseRussianMRZ};return;}
 const $=id=>document.getElementById(id);
 let template="",worker=null,generation=0,busy=false;
 let signingReady=false,previewMode=false,rules="",proof=null,lockedText="",challenge=null,signEpoch=0;
@@ -79,12 +108,12 @@ if(location.hash){
 }
 fetch(assets+"/contract-template.txt",{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"}).then(r=>{if(!r.ok)throw Error();return r.text();}).then(t=>{template=t;$("prepare").disabled=false;}).catch(()=>setStatus("Шаблон не загрузился. Обновите страницу."));
 function timeout(promise,ms,message){let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),ms);})]).finally(()=>clearTimeout(timer));}
-async function smallPhoto(file){
+async function smallPhoto(file,mode){
  const url=URL.createObjectURL(file),img=new Image();
  try{
   img.src=url;await timeout(img.decode(),15000,"Не удалось открыть снимок. Попробуйте JPEG или PNG.");
   const w=img.naturalWidth,h=img.naturalHeight;if(!w||!h)throw Error("Не удалось определить размер фотографии.");
-  const scale=Math.min(1,1450/Math.max(w,h)),canvas=document.createElement("canvas");
+  const scale=Math.min(1,(mode==="mrz"?2200:1450)/Math.max(w,h),Math.sqrt(1800000/(w*h))),canvas=document.createElement("canvas");
   canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
   const ctx=canvas.getContext("2d",{alpha:false});ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
   return canvas;
@@ -99,10 +128,12 @@ function rotatedStrip(canvas,side){
  return out;
 }
 try{if(sessionStorage.getItem("fa-ocr-running")==="1"){sessionStorage.removeItem("fa-ocr-running");setStatus("Предыдущая обработка прервалась. Попробуйте новый снимок или введите поля вручную.");}}catch(_){}
+$("ocr-mode").onchange=()=>{const isMrz=$("ocr-mode").value==="mrz";$("ocr-tip").textContent=isMrz?"Сфотографируйте именно две длинные строки из букв, цифр и знаков < внизу страницы, без обрезания краёв.":"Снимите страницу с фотографией. Если не получится, используйте две строки внизу.";};
+$("mrz-paste").onclick=()=>{if($("output").textContent){resetSign();$("output").textContent="";$("print").disabled=true;}const fields=parseRussianMRZ($("mrz-text").value);$("mrz-text").value="";for(const key of ["name","series","number"])if(fields[key])$(key).value=fields[key];setStatus(Object.values(fields).some(Boolean)?"Проверьте распознанные реквизиты по оригиналу.":"Строки не прошли проверку. Скопируйте обе строки полностью либо введите данные вручную.");};
 $("photo").addEventListener("change",()=>{const f=$("photo").files[0];$("scan").disabled=busy||!f;if(f&&!busy)setStatus("Снимок выбран. Нажмите «Распознать на телефоне».");});
 $("scan").onclick=async()=>{
  if(busy)return;
- let file=$("photo").files[0];if(!file)return;
+ let file=$("photo").files[0];if(!file)return;const mode=$("ocr-mode").value;
  if(file.size>35*1024*1024){setStatus("Фото слишком большое. Сделайте новый снимок до 35 МБ.");$("photo").value="";$("scan").disabled=true;return;}
  if($("output").textContent){resetSign();$("output").textContent="";$("print").disabled=true;}
  const epoch=++generation;busy=true;$("scan").disabled=true;$("photo").disabled=true;
@@ -110,26 +141,26 @@ $("scan").onclick=async()=>{
  try{
   try{sessionStorage.setItem("fa-ocr-running","1");}catch(_){}
   setStatus("Подготовка снимка: уменьшаем размер для телефона…");
-  canvas=await smallPhoto(file);file=null;$("photo").value="";
+  canvas=await smallPhoto(file,mode);file=null;$("photo").value="";
   if(epoch!==generation)return;
-  setStatus("Загрузка русского распознавания…");
+  setStatus(mode==="mrz"?"Загрузка распознавания машиночитаемых строк…":"Загрузка русского распознавания…");
   let rejectWorker;
   const workerFailure=new Promise((_,reject)=>{rejectWorker=reject;});
   workerFailure.catch(()=>{});
-  createPromise=Tesseract.createWorker("rus",1,{workerPath:assets+"/worker.min.js",corePath:assets+"/tesseract-core-lstm.wasm.js",langPath:assets,workerBlobURL:false,cacheMethod:"none",
+  createPromise=Tesseract.createWorker(mode==="mrz"?"eng":"rus",1,{workerPath:assets+"/worker.min.js",corePath:assets+"/tesseract-core-lstm.wasm.js",langPath:assets,workerBlobURL:false,cacheMethod:"none",
    errorHandler:()=>rejectWorker(Error("Движок распознавания остановился. Сделайте новый, более чёткий снимок.")),
    logger:m=>{if(epoch===generation){if(m.status==="recognizing text")setStatus("Распознавание: "+Math.round(m.progress*100)+"%");else if(m.status&&m.progress!==undefined)setStatus("Подготовка распознавания: "+Math.round(m.progress*100)+"%");}}});
   createPromise.then(w=>{if(epoch!==generation||!busy)w.terminate().catch(()=>{});}).catch(()=>{});
   active=await timeout(Promise.race([createPromise,workerFailure]),40000,"Распознавание не запустилось. Проверьте соединение и попробуйте снова.");
   worker=active;
   if(epoch!==generation)return;
-  await active.setParameters({tessedit_pageseg_mode:"11"});
+  await active.setParameters(mode==="mrz"?{tessedit_pageseg_mode:"6",tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"}:{tessedit_pageseg_mode:"11"});
   const result=await timeout(Promise.race([active.recognize(canvas),workerFailure]),40000,"Обработка слишком долгая. Снимите разворот ровно, без бликов и лишнего фона.");
   if(epoch!==generation)return;
-  const fields=parsePassport(result.data.text);
+  const fields=mode==="mrz"?parseRussianMRZ(result.data.text):parsePassport(result.data.text);
   // Real Russian passports often print the series and number vertically.
   // Read only a narrow rotated edge, not another full-resolution image.
-  if(!fields.series||!fields.number){
+  if(mode!=="mrz"&&(!fields.series||!fields.number)){
    setStatus("Проверяем серию и номер отдельно…");
    for(const side of ["right","left"]){
     if(epoch!==generation)break;
@@ -143,7 +174,7 @@ $("scan").onclick=async()=>{
   if(epoch!==generation)return;
   for(const key of ["name","series","number"])if(fields[key]&&!$(key).value)$(key).value=fields[key];
   const count=Object.values(fields).filter(Boolean).length;
-  setStatus(count?"Проверьте ФИО, серию и номер по оригиналу. Нераспознанные поля заполните вручную.":"Не удалось выделить поля. Снимите только разворот с фотографией, ровно и без бликов, или введите данные вручную.");
+  setStatus(count?"Проверьте ФИО, серию и номер по оригиналу. Нераспознанные поля заполните вручную.":(mode==="mrz"?"Две строки не прошли проверку. Снимите их крупнее, целиком, или вставьте текст с помощью iPhone.":"Не удалось выделить поля. Выберите способ «Две длинные строки внизу паспорта» и снимите их крупно."));
  }catch(e){if(epoch===generation)setStatus(e?.message&&/^(Не удалось|Распознавание|Движок|Обработка|Серия)/.test(e.message)?e.message:"Распознавание не удалось. Попробуйте новый снимок или введите поля вручную.");}
  finally{
   file=null;if(canvas){canvas.width=1;canvas.height=1;}if(strip){strip.width=1;strip.height=1;}
@@ -176,7 +207,7 @@ $("prepare").onclick=()=>{
  $("output").scrollIntoView({behavior:"smooth"});
 };
 $("print").onclick=()=>window.print();
-function clear(){resetSign();generation++;try{sessionStorage.removeItem("fa-ocr-running");}catch(_){}if(worker){worker.terminate().catch(()=>{});worker=null;}busy=false;for(const el of document.querySelectorAll("input"))el.value="";$("photo").disabled=false;$("scan").disabled=true;$("output").textContent="";$("print").disabled=true;dates();setStatus("Данные удалены из этой страницы.");}
+function clear(){$("mrz-text").value="";resetSign();generation++;try{sessionStorage.removeItem("fa-ocr-running");}catch(_){}if(worker){worker.terminate().catch(()=>{});worker=null;}busy=false;for(const el of document.querySelectorAll("input"))el.value="";$("photo").disabled=false;$("scan").disabled=true;$("output").textContent="";$("print").disabled=true;dates();setStatus("Данные удалены из этой страницы.");}
 $("clear").onclick=clear;
 $("sample").onclick=()=>{clear();for(const [id,value] of Object.entries({name:"ТЕСТОВ ТЕСТ ТЕСТОВИЧ",series:"1234",number:"567890",phone:"",car:"DEMO",model:"Учебный автомобиль · 2026 · белый",vin:"X0000000000000000",plate:"DEMO",sts:"DEMO",daily:"1857",weekly:"13000",authority:"Учебный образец"}))$(id).value=value;setStatus("Подставлены вымышленные реквизиты. Проверьте и сформируйте договор.");};
 for(const el of document.querySelectorAll("input"))if(!["challenge","sign-code","sign-accept","photo"].includes(el.id)){el.addEventListener("input",()=>{if($("output").textContent){resetSign();$("output").textContent="";$("print").disabled=true;setStatus("Данные изменились. Сформируйте новую версию.");}});}
