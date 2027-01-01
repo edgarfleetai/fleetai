@@ -23,7 +23,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, session
 from . import claims, vehicle_status
 from werkzeug.security import check_password_hash
 
-from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, ops, payfix, rent, service, tasks, wialon
+from . import accrual, actions, alerts, assistant, board, cabinet, contracts, data, finance, fines, history, invcab, invnotes, invpdf, invreport, ops, owner_push, payfix, rent, service, tasks, wialon
 
 STATIC = Path(__file__).resolve().parent / "static"
 ACTION_NAMES = {"topup": "Пополнение кошелька водителя", "fine": "Штраф водителю", "assign": "Назначение водителя",
@@ -34,7 +34,7 @@ SESSION_HOURS = 8
 MAX_FAILS, FAIL_WINDOW = 5, 15 * 60
 
 LOGIN_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Вход — FleetAI 4.0</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/owner-manifest.webmanifest"><link rel="apple-touch-icon" href="/driver-icon.png"><title>Вход — FleetAI 4.0</title>
 <style>
 :root{--bg:#0b0d0c;--panel:#14171a;--line:#2a2f33;--fg:#eef2ee;--muted:#9aa39c;--lime:#c8f560;--bad:#f07a6a}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(1200px 600px at 20% -10%,#1d2a12 0,transparent 60%),var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px}
@@ -103,6 +103,14 @@ def create_app(config=None):
             app.logger.warning("alert storage unavailable: %s", type(error).__name__)
             alerts_enabled = False
 
+    owner_push_enabled = alerts_enabled
+    if owner_push_enabled:
+        try:
+            owner_push.setup(fine_write_engine)
+        except SQLAlchemyError as error:
+            app.logger.warning("owner push storage unavailable: %s", type(error).__name__)
+            owner_push_enabled = False
+
     fails = {}
     cache, cache_lock = {}, threading.Lock()
     CACHE_SECONDS = 150  # warm loop refreshes every ~65 s; writes clear it at once
@@ -152,6 +160,7 @@ def create_app(config=None):
                 ("journal:90", lambda: finance.journal(engine, 90)))
         cycle = 0
         last_fine_check = 0
+        last_owner_push = 0
         last_accrual = time.time() - 1740   # first run a minute after start, when the app is fully set up
         while True:
             if writes_enabled and not ops_save and app.config.get("RENT_ACCRUAL", True) \
@@ -189,6 +198,12 @@ def create_app(config=None):
                     refresh(key, fn)
                 except Exception as error:  # keep warming; a request will show the error
                     app.logger.warning("cache warm %s failed: %s", key, type(error).__name__)
+            if owner_push_enabled and time.time() - last_owner_push >= 300:
+                last_owner_push = time.time()
+                try:
+                    owner_push.notify_due(app, engine, fine_write_engine, alert_summary)
+                except Exception as error:
+                    app.logger.warning("owner push check failed: %s", type(error).__name__)
             cycle += 1
             time.sleep(45)
 
@@ -268,6 +283,14 @@ def create_app(config=None):
     @app.post("/logout")
     def logout():
         if same_origin() and hmac.compare_digest(session.get("csrf", ""), request.headers.get("X-CSRF", "")):
+            body = request.get_json(silent=True) or {}
+            device = body.get("push_endpoint") if isinstance(body,dict) else None
+            if owner_push_enabled and device and session.get("u") and session.get("fp") and current_owner():
+                try:
+                    owner_push.revoke_device(fine_write_engine, session["u"], device)
+                except SQLAlchemyError as error:
+                    app.logger.warning("owner push revocation failed: %s", type(error).__name__)
+                    return jsonify(ok=False,message="Не удалось отключить уведомления; повторите выход"),503
             session.clear()
             return jsonify(ok=True)
         abort(403)
@@ -850,6 +873,8 @@ def create_app(config=None):
 
     alerts.register(app, engine, fine_write_engine, enabled=alerts_enabled,
                     api_owner=api_owner, write_guard=write_guard, load_summary=alert_summary)
+    owner_push.register(app, engine, fine_write_engine, enabled=owner_push_enabled,
+                        api_owner=api_owner, write_guard=write_guard, static_dir=STATIC)
 
     fines.register_owner(app, engine, write_engine=fine_write_engine,
                          api_owner=api_owner, write_guard=write_guard, enabled=fines_enabled)

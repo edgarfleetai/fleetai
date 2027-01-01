@@ -1,5 +1,8 @@
 <meta charset="utf-8">
 <title>FleetAI 4.0 Диспетчерская</title>
+<link rel="manifest" href="/owner-manifest.webmanifest">
+<link rel="apple-touch-icon" href="/driver-icon.png">
+<script src="/owner-push.js" defer></script>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap">
@@ -487,11 +490,13 @@ VIEWS.alerts=async function(){
   <div class="pbody"><small style="color:var(--muted)">Только действия и исключения. Балансы и статусы отображаются из действующего учёта. Ничего не списывается автоматически.</small>
   ${!r.sources?.service||!r.sources?.gps?`<div class="note warn">Не все данные доступны: ${!r.sources?.service?"ТО ":""}${!r.sources?.gps?"GPS":""}. Не делаем выводы о конкретной машине без подтверждения.</div>`:""}</div><div class="list">
   ${list.length?list.map(a=>`<div class="row" style="gap:10px;flex-wrap:wrap"><div class="t"><div><b>${esc(a.car||"Парк")}</b> · <span class="tag ${a.severity==="critical"?"t-bad":a.severity==="warning"?"t-warn":"t-mute"}">${esc(ALERT_SEV[a.severity]||a.severity)}</span> · ${esc(a.title)}</div><div>${esc(ALERT_GROUPS[a.group]||"")} · ${esc(a.detail||"")}</div></div><a class="btn" href="${esc(a.href)}">Открыть</a></div>`).join(""):'<div class="pbody">Нет подтверждённых проблем по доступным данным.</div>'}</div></section>
+  <section class="panel glass" id="ownerPush"><header><h2>Уведомления на телефон</h2></header><div class="pbody"><p data-push-status>Проверка устройства…</p><p class="note">Утренняя сводка и срочные события. На iPhone откройте ярлык диспетчерской с экрана «Домой».</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn lime" data-push-enable disabled>Включить на телефоне</button><button class="btn" data-push-test disabled>Отправить тест</button><button class="btn" data-push-disable disabled>Отключить на этом устройстве</button><button class="btn" data-push-all>Отключить все устройства</button></div><small>Выход из аккаунта отключит push на этом устройстве. Истечение обычной сессии не мешает получению уведомлений; для просмотра данных требуется вход.</small></div></section>
   <section class="panel glass"><header><h2>Сроки ремонта и документов</h2></header><div class="pbody"><p class="note">Укажи реальную дату истечения или плановый срок. Неизвестные даты не придумываются.</p>
   <form id="alertDeadline" style="display:grid;gap:8px;max-width:480px"><label>Машина <select name="car" required><option value="">Выбрать</option>${(r.cars||[]).map(c=>`<option value="${esc(c.code)}">${esc(c.code)}</option>`).join("")}</select></label><label>Тип <select name="kind">${Object.entries(ALERT_DEADLINES).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></label><label>Название (например, ОСАГО) <input name="label" maxlength="120"></label><label>Срок <input name="due_date" type="date" required></label><button class="btn lime">Сохранить срок</button></form></div>
   <div class="list">${(r.deadlines||[]).map(d=>`<div class="row"><div class="t"><div><b>${esc(d.car)}</b> · ${esc(ALERT_DEADLINES[d.kind]||d.kind)} · ${esc(d.label||"")}</div><div>${esc(d.due_date)}</div></div><button class="btn" data-alert-remove="${d.id}">Удалить срок</button></div>`).join("")}</div></section>
   <section class="panel glass"><header><h2>Настройки уведомлений</h2></header><div class="pbody"><form id="alertPrefs" style="display:grid;gap:10px">${Object.entries(ALERT_PREFS).map(([k,label])=>`<label><input type="checkbox" name="${k}" ${r.settings?.[k]?"checked":""}> ${label}</label>`).join("")}<button class="btn lime">Сохранить настройки</button></form></div></section>`;
   async function post(url,data){const res=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"X-CSRF":CSRF,"Content-Type":"application/json"},body:JSON.stringify({data})});const j=await res.json().catch(()=>({}));if(!res.ok||!j.ok)throw Error(j.message||"Не удалось сохранить");return j;}
+  if(window.fleetOwnerPush)window.fleetOwnerPush($("#ownerPush"),CSRF).catch(e=>toast(e.message));
   const bind=(sel,fn)=>{$(sel).onsubmit=async e=>{e.preventDefault();const btn=e.target.querySelector("button");btn.disabled=true;try{await fn(e.target);await VIEWS.alerts();}catch(e){toast(e.message);btn.disabled=false;}};};
   bind("#alertPrefs",f=>post("/api/v4/alerts/settings",Object.fromEntries(Object.keys(ALERT_PREFS).map(k=>[k,f.elements[k].checked]))));
   bind("#alertDeadline",f=>post("/api/v4/alerts/deadlines",Object.fromEntries(new FormData(f))));
@@ -1635,7 +1640,7 @@ document.addEventListener("click",e=>{const t=e.target;
   const ao=t.closest("[data-aiop]");if(ao){const [i,n]=ao.dataset.aiop.split(":").map(Number);const p=AI.msgs[i]&&AI.msgs[i].proposals[n];if(p){closeLayer();const inp=$("#cmd");inp.value=p.message;window.scrollTo({top:0,behavior:"smooth"});cmdRun();}return;}
   const tk=t.closest("[data-task]");if(tk){taskChange(tk.dataset.task,tk.dataset.tw);return;}
   if(t.closest("[data-newtask]")){taskModal("");return;}
-  const x=t.closest("[data-x]");if(x){const xv=x.dataset.x;if(xv==="op"){cmdFocus("");return;}if(xv==="ai"){aiOpen();return;}if(xv==="logout"){fetch("/logout",{method:"POST",credentials:"same-origin",headers:{"X-CSRF":CSRF}}).finally(()=>location.href="/login");return;}xv==="search"?palette():cycleTheme();return;}
+  const x=t.closest("[data-x]");if(x){const xv=x.dataset.x;if(xv==="op"){cmdFocus("");return;}if(xv==="ai"){aiOpen();return;}if(xv==="logout"){(window.fleetOwnerLogout?window.fleetOwnerLogout(CSRF):fetch("/logout",{method:"POST",credentials:"same-origin",headers:{"X-CSRF":CSRF}}).then(r=>{if(!r.ok)throw Error("Не удалось выйти, повторите");location.href="/login";})).catch(e=>toast(e.message));return;}xv==="search"?palette():cycleTheme();return;}
   const mc=t.closest("[data-city]");if(mc){goCity(mc.dataset.city);return;}
   const mz=t.closest("[data-mz]");if(mz){const m=mz.dataset.mz;m==="fit"?fitAll():zoomAt(m==="in"?1/1.4:1.4);return;}
   const mk=t.closest("[data-mk]");if(mk){monSel=mk.dataset.mk;VIEWS.monitor();return;}
