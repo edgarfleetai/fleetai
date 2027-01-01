@@ -10022,6 +10022,83 @@ def api_driver_assignment_get(code):
         session.close()
 
 
+def _apply_driver_assignment_locked(session, car, new_driver, daily_rent, opening_balance, start_date, *, preserve_tariff=False):
+    """Existing assignment logic; caller holds assignment lock and commits.
+
+    Registration may preserve the contract's existing daily/weekly tariff.
+    """
+    # Bring the old driver's rent up to date before closing their wallet period.
+    old_driver = (car.driver or "").strip()
+    if old_driver and int(effective_daily_rent(car) or 0) > 0:
+        _sync_daily_rent(session, car, commit=False)
+
+    current_balance = int(
+        session.query(func.coalesce(func.sum(DriverWalletTransaction.amount), 0))
+        .filter(func.trim(DriverWalletTransaction.car_code) == normalize_code(car.code))
+        .scalar() or 0
+    )
+
+    driver_changed = bool(old_driver and old_driver.casefold() != new_driver.casefold())
+    debt_created = 0
+    if driver_changed and current_balance < 0:
+        debt_created = abs(current_balance)
+        session.add(DriverDebt(
+            driver_name=old_driver,
+            car_code=car.code,
+            original_amount=debt_created,
+            paid_amount=0,
+            balance=debt_created,
+            status="open",
+            reason=f"Остаток кошелька при смене водителя с машины {normalize_code(car.code)}",
+            comment=f"Автоматически сохранено при назначении водителя {new_driver}",
+        ))
+
+    now = moscow_now().replace(tzinfo=None)
+    adjustment = opening_balance - current_balance
+    assignment_id = uuid.uuid4().hex[:12]
+
+    # Reset this car wallet to the new driver's requested opening balance
+    # without deleting any historical transactions.
+    if adjustment != 0:
+        session.add(DriverWalletTransaction(
+            driver_name=new_driver,
+            car_code=car.code,
+            amount=adjustment,
+            transaction_type="driver_change_balance",
+            source="dispatcher",
+            comment=f"DRIVER_ASSIGN:{assignment_id}; {old_driver or 'без водителя'} -> {new_driver}",
+            date=now,
+        ))
+
+    # Explicit assignment is a new access epoch even for an identical name.
+    from .auth import revoke_driver_access
+    revoke_driver_access(session, car.code)
+    session.execute(sql_text(
+        'DELETE FROM driver_telegram_bindings WHERE TRIM(car_code) = :code'
+    ), {'code': normalize_code(car.code)})
+    session.execute(sql_text(
+        'DELETE FROM driver_telegram_links WHERE TRIM(car_code) = :code'
+    ), {'code': normalize_code(car.code)})
+    car.driver = new_driver
+    if not preserve_tariff:
+        car.daily_rent = daily_rent
+        car.weekly_payment = daily_rent * 7
+
+    # Latest V7_START wins. First charge is the day after start_date.
+    session.add(DriverWalletTransaction(
+        driver_name=new_driver,
+        car_code=car.code,
+        amount=0,
+        transaction_type="daily_rent",
+        source="dispatcher",
+        comment=f"V7_START:{start_date.isoformat()}",
+        date=now,
+    ))
+
+    _set_auto_rent_enabled(session, car.code, True, commit=False)
+    return old_driver, driver_changed, debt_created
+
+
 @bp.route("/api/driver-assignment", methods=["POST"])
 def api_driver_assignment_save():
     """
@@ -10063,74 +10140,8 @@ def api_driver_assignment_save():
             return jsonify({"ok": False, "message": f"Машина {code} не найдена"}), 404
         session.refresh(car)
 
-        # Bring the old driver's rent up to date before closing their wallet period.
-        old_driver = (car.driver or "").strip()
-        if old_driver and int(effective_daily_rent(car) or 0) > 0:
-            _sync_daily_rent(session, car, commit=False)
-
-        current_balance = int(
-            session.query(func.coalesce(func.sum(DriverWalletTransaction.amount), 0))
-            .filter(func.trim(DriverWalletTransaction.car_code) == normalize_code(car.code))
-            .scalar() or 0
-        )
-
-        driver_changed = bool(old_driver and old_driver.casefold() != new_driver.casefold())
-        debt_created = 0
-        if driver_changed and current_balance < 0:
-            debt_created = abs(current_balance)
-            session.add(DriverDebt(
-                driver_name=old_driver,
-                car_code=car.code,
-                original_amount=debt_created,
-                paid_amount=0,
-                balance=debt_created,
-                status="open",
-                reason=f"Остаток кошелька при смене водителя с машины {normalize_code(car.code)}",
-                comment=f"Автоматически сохранено при назначении водителя {new_driver}",
-            ))
-
-        now = moscow_now().replace(tzinfo=None)
-        adjustment = opening_balance - current_balance
-        assignment_id = uuid.uuid4().hex[:12]
-
-        # Reset this car wallet to the new driver's requested opening balance
-        # without deleting any historical transactions.
-        if adjustment != 0:
-            session.add(DriverWalletTransaction(
-                driver_name=new_driver,
-                car_code=car.code,
-                amount=adjustment,
-                transaction_type="driver_change_balance",
-                source="dispatcher",
-                comment=f"DRIVER_ASSIGN:{assignment_id}; {old_driver or 'без водителя'} -> {new_driver}",
-                date=now,
-            ))
-
-        # Explicit assignment is a new access epoch even for an identical name.
-        from .auth import revoke_driver_access
-        revoke_driver_access(session, car.code)
-        session.execute(sql_text(
-            'DELETE FROM driver_telegram_bindings WHERE TRIM(car_code) = :code'
-        ), {'code': normalize_code(car.code)})
-        session.execute(sql_text(
-            'DELETE FROM driver_telegram_links WHERE TRIM(car_code) = :code'
-        ), {'code': normalize_code(car.code)})
-        car.driver = new_driver
-        car.daily_rent = daily_rent
-        car.weekly_payment = daily_rent * 7
-
-        # Latest V7_START wins. First charge is the day after start_date.
-        session.add(DriverWalletTransaction(
-            driver_name=new_driver,
-            car_code=car.code,
-            amount=0,
-            transaction_type="daily_rent",
-            source="dispatcher",
-            comment=f"V7_START:{start_date.isoformat()}",
-            date=now,
-        ))
-
-        _set_auto_rent_enabled(session, car.code, True, commit=False)
+        old_driver, driver_changed, debt_created = _apply_driver_assignment_locked(
+            session, car, new_driver, daily_rent, opening_balance, start_date)
         session.commit()
 
         final_balance = int(

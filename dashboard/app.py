@@ -86,6 +86,8 @@ def create_app(config=None):
     engine = data.make_engine(app.config["DATABASE_URL"])
     writes_enabled = (os.environ.get("DASHBOARD_READ_ONLY") or "").strip() != "1"
     ops_save = app.config.get("OPS_SAVE")
+    # The driver onboarding flow must never enable live assignments in an explicitly read-only instance.
+    if not writes_enabled or ops_save:app.config["LOCAL_SIGNING_READY"]=False
     if writes_enabled and not ops_save:
         # Operations are saved by the old FleetAI's own save_operation; point its
         # session factory at this database. Reads keep the read-only engine.

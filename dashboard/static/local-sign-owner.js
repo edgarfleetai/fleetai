@@ -2,16 +2,19 @@
 "use strict";const $=id=>document.getElementById(id);let csrf="",rules="",enabled=false,previewMode=false;
 async function api(url,body){
  const r=await fetch(url,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json","X-CSRF":csrf}:{},credentials:"same-origin",cache:"no-store",body:body?JSON.stringify(body):undefined});
- if(!r.ok)throw Error("Операция недоступна или срок кода истёк.");return r.json();
+ if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.message||"Операция недоступна или срок кода истёк.");}return r.json();
 }
 async function sha(text){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");}
-api("/contract-local/owner/session").then(j=>{csrf=j.csrf;rules=j.rules;enabled=j.ready;previewMode=j.preview;$("issue").disabled=!enabled;$("verify").disabled=!enabled;$("status").textContent=enabled?(previewMode?"ТЕСТОВЫЙ РЕЖИМ: проверяйте только вымышленные данные. Код не является юридической подписью.":"Готово к подтверждению."):"Подписание ещё не разрешено для использования.";}).catch(e=>$("status").textContent=e.message);
+api("/contract-local/owner/session").then(j=>{csrf=j.csrf;rules=j.rules;enabled=j.ready;previewMode=j.preview;$("assignment-options").hidden=!(enabled&&!previewMode);$("issue").disabled=!enabled;$("verify").disabled=!enabled;$("status").textContent=enabled?(previewMode?"ТЕСТОВЫЙ РЕЖИМ: проверяйте только вымышленные данные. Код не является юридической подписью.":"Готово к подтверждению."):"Подписание ещё не разрешено для использования.";}).catch(e=>$("status").textContent=e.message);
 $("issue").onclick=async()=>{
  if(!enabled)return;
  const m=$("challenge").value.trim().match(/^([a-f0-9]{32})\.([a-f0-9]{64})(?:\.([A-Za-z0-9_-]{32})\.(contract|handover))?$/);
  if(!m||!$("original").checked||!$("approved").checked){$("status").textContent="Сверьте номер, оригинал и документ.";return;}
+ const name=$("assignment-name").value.trim(),approve=$("assignment-approve").checked;
+ if(!previewMode&&(name||approve)&&(!m[3]||m[4]!=="contract"||!approve)){$("status").textContent="Подтвердите назначение только для договора.";return;}
+ const assignment=!previewMode&&approve?{assignment_name:name,assignment_approved:true}:{};
  $("issue").disabled=true;$("code").textContent="";
- try{const j=await api("/contract-local/owner/issue",{nonce:m[1],digest:m[2],originals_checked:true,approved_document:true,rules,...(m[3]?{invite:m[3],purpose:m[4]}:{})});$("code").textContent=j.code;$("expiry").textContent="Действует 10 минут, только для этой версии. Передайте лично.";$("status").textContent=j.car_code?"Код выдан для машины "+j.car_code+".":"Код выдан.";$("original").checked=$("approved").checked=false;$("challenge").value="";}
+ try{const j=await api("/contract-local/owner/issue",{nonce:m[1],digest:m[2],originals_checked:true,approved_document:true,rules,...(m[3]?{invite:m[3],purpose:m[4]}:{}),...assignment});$("code").textContent=j.code;$("expiry").textContent="Действует 10 минут, только для этой версии. Передайте лично.";$("status").textContent=j.car_code?"Код выдан для машины "+j.car_code+".":"Код выдан.";$("original").checked=$("approved").checked=false;$("challenge").value="";$("assignment-name").value="";$("assignment-approve").checked=false;}
  catch(e){$("status").textContent=e.message;}finally{$("issue").disabled=!enabled;}
 };
 $("verify").onclick=async()=>{
@@ -36,11 +39,11 @@ $("verify").onclick=async()=>{
  else{
   const r=await api("/contract-local/owner/verify",{digest:await sha(j.document),receipt:j.receipt});
   if(!r.valid)throw Error("Документ изменён или квитанция недействительна.");
-  $("result").textContent=previewMode?"Учебная квитанция и целостность проверены. Это не юридически подписанный документ.":"Целостность документа, квитанция и вложения подтверждены. Сохраните экземпляр защищённо.";
+  $("result").textContent=j.receipt.kind==="driver-photo-check-evidence"?"Фотоконтроль подтверждён водителем, целостность проверена. Владелец отдельно фотоакт не подписывал.":previewMode?"Учебная квитанция и целостность проверены. Это не юридически подписанный документ.":"Целостность документа, квитанция и вложения подтверждены. Сохраните экземпляр защищённо.";
  }
  $("document").textContent=j.document;
  if(act)for(const p of j.photos){const box=document.createElement("section"),title=document.createElement("p"),img=document.createElement("img");title.textContent=p.slot+" · "+p.captured_at;img.src=p.image;img.alt=p.slot;box.append(title,img);$("photos").append(box);}
  }catch(e){$("result").textContent=e.message;}finally{$("signed-file").value="";$("verify").disabled=!enabled;}
 };
-window.addEventListener("pagehide",()=>{$("photos").replaceChildren();for(const id of ["challenge","code","expiry","document","result","signed-file"]){const el=$(id);if("value" in el)el.value="";else el.textContent="";}});
+window.addEventListener("pagehide",()=>{$("photos").replaceChildren();for(const id of ["challenge","code","expiry","document","result","signed-file","assignment-name"]){const el=$(id);if("value" in el)el.value="";else el.textContent="";}});
 })();

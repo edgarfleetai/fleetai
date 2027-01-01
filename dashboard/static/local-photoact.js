@@ -9,8 +9,8 @@ const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async t=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t))));
 const val=id=>$(id).value.trim();
 const status=t=>$("status").textContent=t;
-async function api(path,body){const r=await fetch("/contract-local/"+path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},credentials:"omit",cache:"no-store",body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error("Код просрочен, недействителен или подписание недоступно.");return r.json();}
-api("signing-status").then(j=>{ready=j.ready;previewMode=j.preview;rules=j.rules;$("preview-banner").hidden=!j.preview;if(j.preview&&inviteToken){$("one-code-note").hidden=false;$("generate").textContent="Завершить фотоконтроль";}}).catch(()=>{});
+async function api(path,body){const r=await fetch("/contract-local/"+path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},credentials:"omit",cache:"no-store",body:body?JSON.stringify(body):undefined});if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.message||"Код просрочен, недействителен или подписание недоступно.");}return r.json();}
+api("signing-status").then(j=>{ready=j.ready;previewMode=j.preview;rules=j.rules;$("preview-banner").hidden=!j.preview;if(j.ready&&inviteToken){$("one-code-note").hidden=false;$("generate").textContent="Завершить фотоконтроль";}}).catch(()=>{});
 if(location.hash){const p=new URLSearchParams(location.hash.slice(1));const incoming=p.get("invite")||"";const printedNumber=p.get("number")||"";if(/^КП-\d{8}-[A-F0-9]{10}$/.test(printedNumber))contractNumber=printedNumber;if(/^[A-Za-z0-9_-]{32}$/.test(incoming))inviteToken=incoming;history.replaceState(null,"","/contract-local/photoact");for(const [id,max] of Object.entries({contract:64,car:32,vin:17})){const x=p.get(id);if(x&&x.length<=max)$(id).value=x;}if(p.get("kind")==="return")$("kind").value="return";if(inviteToken)api("invite-context",{invite:inviteToken}).then(j=>{inviteCar=j.car_code;contractNonce=j.contract_nonce||"";$("car").value=inviteCar;$("car").readOnly=true;$("contract").value=contractNonce;$("contract").readOnly=true;}).catch(()=>status("Приглашение недействительно или истекло."));}
 if(!inviteToken)$("act-meta").open=true;
 function refresh(){
@@ -65,28 +65,53 @@ $("extra").onchange=async()=>{const gen=epoch,files=Array.from($("extra").files)
  try{for(const f of files){const p=await toJpeg(f);if(gen!==epoch)return;extras.push({...p,slot:"extra-"+hex(crypto.getRandomValues(new Uint8Array(8)))});}drawExtras();}
  catch(e){status(e.message);drawExtras();}finally{if(gen===epoch){busy--;$("extra").value="";$("extra").disabled=false;refresh();}}};
 for(const id of ids)$(id).addEventListener("input",()=>{clearFieldError(id);invalidate();});
-async function completePreview(gen,digest){
+function linkCabinet(target){
+ const a=$("demo-cabinet");a.href=target.href;a.textContent=previewMode?"Перейти в учебный кабинет":"Войти в свой кабинет";
+ a.hidden=false;
+ if(previewMode){a.onclick=null;return;}
+ const token=new URLSearchParams(target.hash.slice(1)).get("token");
+ if(!token)throw Error("Не получен ключ кабинета");
+ let entering=false;
+ a.onclick=async event=>{
+  event.preventDefault();if(entering)return;entering=true;
+  a.setAttribute("aria-disabled","true");a.textContent="Открываем кабинет…";
+  try{
+   const response=await fetch("/d/login",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket:token})});
+   const result=await response.json().catch(()=>({}));
+   if(response.ok&&result.ok){location.assign("/d");return;}
+   // A previous successful request may have been interrupted after the
+   // session cookie was issued. Only accept the exact car's valid session.
+   const me=await fetch("/api/d/me",{credentials:"same-origin",cache:"no-store"});const data=await me.json().catch(()=>({}));
+   if(me.ok&&data.ok&&!data.preview&&String(data.car?.code)===inviteCar){location.assign("/d");return;}
+   throw Error("Не удалось открыть кабинет.");
+  }catch(_){$("completed-status").textContent="Фотоконтроль подтверждён, но вход не открылся. Нажмите ещё раз; PDF и фотографии остались на странице.";}
+  finally{entering=false;a.removeAttribute("aria-disabled");a.textContent="Войти в свой кабинет";}
+ };
+}
+async function completePhotoact(gen,digest){
  submitting=true;refresh();
  const fields=[...document.querySelectorAll("input,select,textarea"),$("clear"),...$("extras").querySelectorAll("button")];
  const wasDisabled=fields.map(f=>f.disabled);fields.forEach(f=>f.disabled=true);
  status("Сохраняем подтверждение фотоконтроля…");
  try{
-  const result=await api("preview-photoact",{digest,invite:inviteToken,contract_nonce:contractNonce,accepted_document:true});
+  const result=await api(previewMode?"preview-photoact":"real-photoact",{digest,invite:inviteToken,contract_nonce:contractNonce,accepted_document:true});
   if(gen!==rev)return;
-  proof=result.receipt;photoDone=true;preparePdf();
+  const target=new URL(result.cabinet_url,location.origin);
+ if(target.origin!==location.origin||target.pathname!==(previewMode?"/d/demo":"/d"))throw Error("Неверная ссылка кабинета");
+ proof=result.receipt;photoDone=true;preparePdf();
   $("completed-status").textContent="Фотоконтроль завершён. Фотоакт сформирован, дополнительный код не нужен.";
   $("completed-status").hidden=false;$("export-title").textContent="Готово!";
-  $("demo-cabinet").href="/d/demo#cabinet";$("demo-cabinet").textContent="Перейти в учебный кабинет";$("demo-cabinet").hidden=false;
+  linkCabinet(target);
   $("signing").hidden=true;$("export").hidden=false;
   for(const field of document.querySelectorAll("input,select,textarea"))field.disabled=true;
   $("clear").hidden=true;for(const b of $("extras").querySelectorAll("button"))b.disabled=true;
   status("Фотоконтроль подтверждён водителем.");$("export").scrollIntoView({behavior:"smooth",block:"start"});
- }catch(_){if(gen===rev)status("Не удалось подтвердить фотоконтроль. Нажмите ещё раз; фотографии сохранены в этой вкладке.");}
+ }catch(error){if(gen===rev)status((error.message?.startsWith("Выдача приостановлена")?error.message+" ":"Не удалось подтвердить фотоконтроль. Нажмите ещё раз. ")+"Фотографии сохранены в этой вкладке.");}
  finally{if(gen===rev&&!photoDone)fields.forEach((f,i)=>f.disabled=wasDisabled[i]);submitting=false;refresh();}
 }
 $("generate").onclick=async()=>{
  if(photoDone||submitting||busy||photos.size!==required.length)return;
- if(previewMode&&inviteToken&&val("kind")==="handover"&&locked&&!proof){const gen=rev;return completePreview(gen,await hash(locked.document));}
+ if(ready&&inviteToken&&val("kind")==="handover"&&locked&&!proof){const gen=rev;return completePhotoact(gen,await hash(locked.document));}
  if(inviteToken&&(!inviteCar||!contractNonce||val("car")!==inviteCar||val("contract")!==contractNonce)){status("Сначала подтвердите договор по приглашению.");return;}
  if(val("mileage")===""||!Number.isInteger(Number(val("mileage")))||Number(val("mileage"))<0||Number(val("mileage"))>2000000){fieldError("mileage","Укажите пробег автомобиля в километрах.");return;}
  if(!val("fuel")){fieldError("fuel","Выберите уровень топлива.");return;}
@@ -100,7 +125,7 @@ $("generate").onclick=async()=>{
  const digest=await hash(doc);if(gen!==rev)return;
  locked={kind:"photoact",document:doc,photos:all.map(p=>({...p}))};$("output").textContent=doc;$("export").hidden=false;
  status("Акт и фотографии сформированы. Сохраните экземпляр.");
- if(previewMode&&inviteToken&&val("kind")==="handover"){await completePreview(gen,digest);return;}
+ if(ready&&inviteToken&&val("kind")==="handover"){await completePhotoact(gen,digest);return;}
  preparePdf();
  if(ready){challenge={nonce:hex(crypto.getRandomValues(new Uint8Array(16))),digest};if(inviteToken&&val("kind")==="handover"){challenge.invite=inviteToken;challenge.purpose="handover";}$("challenge").value=challenge.nonce+"."+challenge.digest+(challenge.invite?"."+inviteToken+".handover":"");$("signing").hidden=false;$("signing").scrollIntoView({behavior:"smooth",block:"start"});$("sign-status").textContent="Покажите владельцу текст и семь кадров. Получите одноразовый код именно для этого акта.";}
 };

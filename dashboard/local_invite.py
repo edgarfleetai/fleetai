@@ -36,6 +36,15 @@ class Invitations:
             if r["expires"]<=now:self.rows.pop(k,None)
     def _catalog_id(self,code):
         return hmac.new(self.key,("catalog:"+code).encode(),hashlib.sha256).hexdigest()[:32]
+    @staticmethod
+    def _contract_vehicle_ready(car):
+        from fleetai.routes import FLEET_CONTRACT_VEHICLES,FLEET_CONTRACT_OWNERS
+        v=FLEET_CONTRACT_VEHICLES.get(car.code,{})
+        owner=FLEET_CONTRACT_OWNERS.get(car.code)
+        return bool(v.get("car_vin") and v.get("car_sts") and
+                    (v.get("car_plate") or car.plate) and
+                    (v.get("car_make") or car.brand) and (v.get("car_model") or car.model)
+                    and owner and owner[1] and ("довер" not in owner[1].casefold() or owner[2]))
     def catalog(self):
         if self.preview:
             return [{"id":"demo-rio","model":"Kia Rio · 2020","daily":1857,"weekly":13000,"preview":True},
@@ -49,9 +58,9 @@ class Invitations:
             with fleet_db.Session() as s:
                 cars=s.query(Car).filter(Car.status=="Свободна").all()
                 return [{"id":self._catalog_id(c.code),"model":" ".join(x for x in [c.brand,c.model,str(c.year or "")] if x),
-                         "daily":int(effective_daily_rent(c) or 0),"weekly":int(c.weekly_payment or 0),"preview":False}
+                         "daily":int(effective_daily_rent(c) or 0),"weekly":int(c.weekly_payment or 0) or int(effective_daily_rent(c) or 0)*7,"preview":False}
                         for c in cars if not (c.driver or "").strip() and c.code not in RETIRED_CODES and c.code not in reserved
-                        and int(effective_daily_rent(c) or 0)>0]
+                        and int(effective_daily_rent(c) or 0)>0 and self._contract_vehicle_ready(c)]
     def select(self,item):
         if not isinstance(item,str) or len(item)>64:abort(400)
         if self.preview:
@@ -77,20 +86,20 @@ class Invitations:
             with fleet_db.Session() as s:
                 car=next((c for c in s.query(Car).filter(Car.status=="Свободна").all()
                           if self._catalog_id(c.code)==item and c.code not in RETIRED_CODES and not (c.driver or "").strip()),None)
-                if not car:abort(409)
+                if not car or not self._contract_vehicle_ready(car):abort(409)
                 if any(r["car"]==car.code and r.get("public") and not r["completed"] for r in self.rows.values()):abort(409)
                 daily=int(effective_daily_rent(car) or 0)
                 if daily<=0:abort(409)
                 v=FLEET_CONTRACT_VEHICLES.get(car.code,{})
-                owner_info=FLEET_CONTRACT_OWNERS.get(car.code,("","Собственность",""))
+                owner_info=FLEET_CONTRACT_OWNERS[car.code]
                 # Only vehicle facts needed by this applicant's contract, not
                 # investor/previous driver identity, account or ledger.
                 result={"car":car.code,"model":" ".join(x for x in [v.get("car_make") or car.brand,v.get("car_model") or car.model,str(v.get("car_year") or car.year or "")] if x),
                         "vin":v.get("car_vin",""),"plate":v.get("car_plate") or car.plate or "","sts":v.get("car_sts",""),
-                        "daily":daily,"weekly":int(car.weekly_payment or 0),"authority":owner_info[1],"preview":False}
+                        "daily":daily,"weekly":int(car.weekly_payment or 0) or daily*7,"authority":owner_info[1],"preview":False}
                 raw=secrets.token_urlsafe(24);result["invite"]=raw
                 self.rows[self._key(raw)]={"owner":None,"car":car.code,"driver":"","epoch":auth._epoch(s,car.code),"expires":time.time()+1800,
-                  "contract":None,"completed":False,"public":True}
+                  "contract":None,"completed":False,"public":True,"daily":daily,"weekly":int(car.weekly_payment or 0),"stored_daily":int(car.daily_rent or 0),"vehicle_facts":{k:str(v.get(k) or "") for k in ("car_make","car_model","car_year","car_plate","car_vin","car_sts")},"authority":owner_info[1]}
                 return result
     def create(self, owner, code):
         if not (self.real or self.preview):abort(503)
@@ -121,6 +130,7 @@ class Invitations:
             if r["owner"] is None:r["owner"]=owner
             if purpose=="contract" and r["contract"] is not None:abort(409)
             if purpose=="handover" and r["contract"] is None:abort(409)
+            if purpose=="handover" and self.real and r.get("public") and r.get("assignment_name"):abort(409)
             if purpose=="handover" and self.real and r.get("public") and not r["driver"]:
                 # Existing assignment is made by owner under the current
                 # dispatcher workflow before the handover signature. No
@@ -130,6 +140,72 @@ class Invitations:
                     if not current or not current.driver:abort(409)
                     r["driver"]=current.driver;r["epoch"]=auth._epoch(s,r["car"])
             return r["car"]
+    def needs_assignment(self, raw, owner):
+        if not self.real:return False
+        with self.lock:
+            self._purge();r=self.rows.get(self._key(raw))
+            if not r or r["owner"]!=owner:abort(409)
+            return bool(r.get("public"))
+
+    def plan_assignment(self, raw, owner, name, approved):
+        """Owner authorizes a particular free-car assignment with the contract code."""
+        if not self.real or self.preview or approved is not True:abort(403)
+        if not isinstance(name,str) or len(name.strip())>100 or any(ord(c)<32 for c in name):abort(400)
+        with self.lock:
+            self._purge();r=self.rows.get(self._key(raw))
+            if not r or r["owner"]!=owner or not r.get("public") or r["contract"] or r["completed"]:abort(409)
+            return name.strip() or "Водитель-"+r["car"]+"-"+hmac.new(self.key,("alias:"+self._key(raw)).encode(),hashlib.sha256).hexdigest()[:8].upper()
+
+    def complete_real_photoact(self, raw, contract_nonce, digest):
+        """Real operation is available only under the existing legal/storage gates.
+        Assignment, status transition, and ticket issuance commit together;
+        previous balance and tariff must never be silently changed.
+        """
+        if not self.real or self.preview:abort(503)
+        from sqlalchemy import func
+        from fleetai.finance import moscow_now
+        from fleetai.models import DriverWalletTransaction
+        from fleetai.routes import _apply_driver_assignment_locked,effective_daily_rent
+        from .vehicle_status import meta,change_locked
+        with self.lock:
+            self._purge();r=self.rows.get(self._key(raw))
+            if not r or not r["owner"] or r["contract"]!=contract_nonce:abort(409)
+            if r["completed"]:
+                if r.get("photo_digest")!=digest or not r.get("cabinet_url"):abort(409)
+                with fleet_db.Session() as s:
+                    current=auth.lock_driver_assignment(s,r["car"])
+                    if not current or current.driver!=r["driver"] or auth._epoch(s,r["car"])!=r["epoch"]:abort(409)
+                return r["owner"],r["contract_confirmed_at"],r["photo_nonce"],r["photo_at"],r["cabinet_url"]
+            planned=r.get("assignment_name")
+            if planned:meta.create_all(fleet_db.engine,checkfirst=True)
+            with fleet_db.Session() as s:
+                current=auth.lock_driver_assignment(s,r["car"])
+                if not current or auth._epoch(s,r["car"])!=r["epoch"]:abort(409)
+                car=s.query(Car).filter(Car.code==r["car"]).one_or_none()
+                if not car:abort(409)
+                if r.get("public"):
+                    if not planned or (current.driver or "").strip() or car.status!="Свободна":abort(409)
+                    from fleetai.routes import FLEET_CONTRACT_VEHICLES,FLEET_CONTRACT_OWNERS
+                    v=FLEET_CONTRACT_VEHICLES.get(car.code,{})
+                    if not self._contract_vehicle_ready(car) or {k:str(v.get(k) or "") for k in r["vehicle_facts"]}!=r["vehicle_facts"] or FLEET_CONTRACT_OWNERS[car.code][1]!=r["authority"]:abort(409)
+                    if int(car.daily_rent or 0)!=r["stored_daily"] or int(car.weekly_payment or 0)!=r["weekly"] or int(effective_daily_rent(car) or 0)!=r["daily"]:abort(409)
+                    balance=int(s.query(func.coalesce(func.sum(DriverWalletTransaction.amount),0)).filter(func.trim(DriverWalletTransaction.car_code)==r["car"].strip()).scalar() or 0)
+                    if balance!=0 or int(car.driver_deposit or 0)!=0:abort(409)
+                    day=moscow_now().date()
+                    status,_=change_locked(s,{"car_code":r["car"],"status":"working","pause":False,"detach":False,"effective_date":day.isoformat(),"comment":"Выдача через подтверждённую регистрацию"},"REG:"+self._key(raw)[:48],r["owner"])
+                    if status>=400:abort(409)
+                    _apply_driver_assignment_locked(s,car,planned,r["daily"],0,day,preserve_tariff=True)
+                    s.flush()
+                elif not r["driver"] or current.driver!=r["driver"]:abort(409)
+                try:ticket,driver=auth.issue_driver_link(s,r["car"])
+                except ValueError:abort(409)
+                assigned_epoch=auth._epoch(s,r["car"])
+                s.commit()
+            r["driver"]=driver;r["epoch"]=assigned_epoch
+            r["completed"]=True;r["photo_digest"]=digest;r["photo_nonce"]=secrets.token_hex(16);r["photo_at"]=int(time.time())
+            r["cabinet_url"]=self.link_url(ticket)
+            return r["owner"],r["contract_confirmed_at"],r["photo_nonce"],r["photo_at"],r["cabinet_url"]
+
     def complete_preview_photoact(self, raw, contract_nonce, digest):
         """Only the demo cabinet can be opened without a second owner code.
         Bind the photo checklist to the previous confirmed contract. A retry of
@@ -148,12 +224,13 @@ class Invitations:
                 r["completed"]=True
             return r["owner"],r["contract_confirmed_at"],r["photo_nonce"],r["photo_at"]
 
-    def confirm(self, raw, owner, purpose, nonce):
+    def confirm(self, raw, owner, purpose, nonce, assignment_plan=None):
         with self.lock:
             self.validate(raw,owner,purpose);r=self.rows[self._key(raw)]
             if purpose=="contract":
                 r["contract"]=nonce
                 r["contract_confirmed_at"]=int(time.time())
+                if assignment_plan is not None:r["assignment_name"]=assignment_plan
                 return None
             if self.preview:
                 r["completed"]=True

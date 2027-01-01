@@ -109,13 +109,99 @@ def test_real_catalog_filters_nonfree_and_reserves_one_selection(fin_dash):
     assert sel.status_code==200,sel.get_data(as_text=True)
     assert d.post("/contract-local/select-car",base_url=BASE,headers=ORIGIN,json={"id":item}).status_code==409
     s=sel.json;token=s["invite"];rules=d.get("/contract-local/signing-status",base_url=BASE).json["rules"]
-    c=issue(o,token,"contract","2"*32,rules).json["code"]
-    assert confirm(d,token,"contract","2"*32,rules,c).status_code==200
-    assert issue(o,token,"handover","3"*32,rules).status_code==409 # no existing actual assignment yet
-    with eng.begin() as conn:conn.execute(text("UPDATE cars SET driver='Synthetic assigned driver' WHERE code=:c"),{"c":s["car"]})
-    h=issue(o,token,"handover","3"*32,rules).json["code"]
+    assert issue(o,token,"contract","2"*32,rules).status_code==400
+    data={"digest":"a"*64,"nonce":"2"*32,"originals_checked":True,"approved_document":True,"rules":rules,"invite":token,"purpose":"contract",
+          "assignment_name":"","assignment_approved":True}
+    reply=o.post("/contract-local/owner/issue",base_url=BASE,headers=csrf_headers(o),json=data)
+    assert reply.status_code==200
+    assert confirm(d,token,"contract","2"*32,rules,reply.json["code"]).status_code==200
+    assert issue(o,token,"handover","3"*32,rules).status_code==409
+    # Owner explicitly authorizes one-code assignment, not a second handover code.
     w=count(eng,"driver_wallet_transactions")
-    r=confirm(d,token,"handover","3"*32,rules,h)
-    assert r.status_code==200,r.get_data(as_text=True)
-    assert d.post("/d/login",base_url=BASE,headers=ORIGIN,json={"ticket":r.json["cabinet_url"].split("#token=")[1]}).status_code==200
-    assert count(eng,"driver_wallet_transactions")==w
+    result=d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":token,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True})
+    assert result.status_code==200,result.get_data(as_text=True)
+    assert d.post("/d/login",base_url=BASE,headers=ORIGIN,json={"ticket":result.json["cabinet_url"].split("#token=")[1]}).status_code==200
+    assert count(eng,"driver_wallet_transactions")==w+1
+
+
+def prepare_real_public_handover(fin_dash, name="Synthetic New Driver"):
+    eng=create_engine(fin_dash.engine_url)
+    with eng.begin() as s:
+        s.execute(text("UPDATE cars SET driver='', status='Свободна', daily_rent=1857, weekly_payment=13000, driver_deposit=0 WHERE code='897'"))
+    app=make_app(fin_dash.engine_url,**REAL);d=app.test_client();o=app.test_client();login(o)
+    row=d.get("/contract-local/catalog",base_url=BASE).json["cars"][0]
+    selection=d.post("/contract-local/select-car",base_url=BASE,headers=ORIGIN,json={"id":row["id"]}).json
+    token=selection["invite"];rules=d.get("/contract-local/signing-status",base_url=BASE).json["rules"]
+    data={"digest":"a"*64,"nonce":"2"*32,"originals_checked":True,"approved_document":True,"rules":rules,"invite":token,"purpose":"contract",
+          "assignment_name":name,"assignment_approved":True}
+    assert d.post("/contract-local/owner/issue",base_url=BASE,headers=ORIGIN,json=data).status_code==401
+    issue_code=o.post("/contract-local/owner/issue",base_url=BASE,headers=csrf_headers(o),json=data)
+    assert issue_code.status_code==200,issue_code.get_data(as_text=True)
+    assert confirm(d,token,"contract","2"*32,rules,issue_code.json["code"]).status_code==200
+    return app,o,d,eng,token
+
+def test_real_public_one_code_assigns_only_after_photoact_and_preserves_tariff(fin_dash):
+    app,o,d,eng,token=prepare_real_public_handover(fin_dash)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT driver,status FROM cars WHERE code='897'")).one()==("", "Свободна")
+    wallet=count(eng,"driver_wallet_transactions");tickets=count(eng,"auth_driver_tickets")
+    payload={"invite":token,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True}
+    url="/contract-local/real-photoact"
+    assert d.post(url,base_url=BASE,headers=ORIGIN,json={**payload,"contract_nonce":"9"*32}).status_code==409
+    resp=d.post(url,base_url=BASE,headers=ORIGIN,json=payload)
+    assert resp.status_code==200,resp.get_data(as_text=True)
+    assert d.post(url,base_url=BASE,headers=ORIGIN,json=payload).json==resp.json
+    assert d.post(url,base_url=BASE,headers=ORIGIN,json={**payload,"digest":"a"*64}).status_code==409
+    assert resp.json["receipt"]["kind"]=="driver-photo-check-evidence"
+    assert o.post("/contract-local/owner/verify",base_url=BASE,headers=csrf_headers(o),json={"digest":payload["digest"],"receipt":resp.json["receipt"]}).json["valid"]
+    with eng.connect() as c:
+        assert c.execute(text("SELECT driver,status,daily_rent,weekly_payment FROM cars WHERE code='897'")).one()==("Synthetic New Driver","Работает",1857,13000)
+        assert c.execute(text("SELECT SUM(amount) FROM driver_wallet_transactions WHERE car_code='897'")).scalar()==0
+        assert c.execute(text("SELECT COUNT(*) FROM driver_wallet_transactions WHERE car_code='897' AND comment LIKE 'V7_START:%'")).scalar()==1
+    assert count(eng,"driver_wallet_transactions")==wallet+1
+    assert count(eng,"auth_driver_tickets")==tickets+1
+    assert d.post("/d/login",base_url=BASE,headers=ORIGIN,json={"ticket":resp.json["cabinet_url"].split("#token=")[1]}).status_code==200
+    info=d.get("/api/d/me",base_url=BASE).json
+    assert info["car"]["code"]=="897"
+
+def test_real_public_one_code_rejects_reassigned_car(fin_dash):
+    _,_,d,eng,token=prepare_real_public_handover(fin_dash)
+    with eng.begin() as c:c.execute(text("UPDATE cars SET driver='Different driver',status='Работает' WHERE code='897'"))
+    wallet=count(eng,"driver_wallet_transactions");tickets=count(eng,"auth_driver_tickets")
+    resp=d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":token,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True})
+    assert resp.status_code==409
+    assert count(eng,"driver_wallet_transactions")==wallet and count(eng,"auth_driver_tickets")==tickets
+
+def test_real_public_one_code_rejects_unsettled_deposit(fin_dash):
+    _,_,d,eng,token=prepare_real_public_handover(fin_dash)
+    with eng.begin() as c:c.execute(text("UPDATE cars SET driver_deposit=5000 WHERE code='897'"))
+    wallet=count(eng,"driver_wallet_transactions");tickets=count(eng,"auth_driver_tickets")
+    resp=d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":token,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True})
+    assert resp.status_code==409
+    with eng.connect() as c:assert c.execute(text("SELECT driver,driver_deposit FROM cars WHERE code='897'")).one()==("",5000)
+    assert count(eng,"driver_wallet_transactions")==wallet and count(eng,"auth_driver_tickets")==tickets
+
+def test_real_public_one_code_rejects_residual_wallet(fin_dash):
+    _,_,d,eng,token=prepare_real_public_handover(fin_dash)
+    with eng.begin() as c:
+        c.execute(text("""INSERT INTO driver_wallet_transactions (car_code,driver_name,amount,transaction_type,source,comment,date)
+            VALUES ('897','Synthetic previous',1234,'opening_balance','test','test',CURRENT_TIMESTAMP)"""))
+    wallet=count(eng,"driver_wallet_transactions");tickets=count(eng,"auth_driver_tickets")
+    resp=d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":token,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True})
+    assert resp.status_code==409
+    with eng.connect() as c:assert c.execute(text("SELECT SUM(amount) FROM driver_wallet_transactions WHERE car_code='897'")).scalar()==1234
+    assert count(eng,"driver_wallet_transactions")==wallet and count(eng,"auth_driver_tickets")==tickets
+
+def test_real_public_one_code_rejects_changed_tariff(fin_dash):
+    _,_,d,eng,token=prepare_real_public_handover(fin_dash)
+    with eng.begin() as c:c.execute(text("UPDATE cars SET weekly_payment=14000 WHERE code='897'"))
+    wallet=count(eng,"driver_wallet_transactions");tickets=count(eng,"auth_driver_tickets")
+    resp=d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":token,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True})
+    assert resp.status_code==409
+    assert count(eng,"driver_wallet_transactions")==wallet and count(eng,"auth_driver_tickets")==tickets
+
+def test_real_photoact_is_disabled_without_verified_region(fin_dash):
+    app=make_app(fin_dash.engine_url,**{**REAL,"LOCAL_SIGNING_REGION":"US","LOCAL_SIGNING_PREVIEW":True})
+    d=app.test_client()
+    assert d.get("/contract-local/signing-status",base_url=BASE).json["preview"]
+    assert d.post("/contract-local/real-photoact",base_url=BASE,headers=ORIGIN,json={"invite":"A"*32,"contract_nonce":"2"*32,"digest":"f"*64,"accepted_document":True}).status_code==503

@@ -12,6 +12,7 @@ import secrets
 import threading
 import time
 from flask import abort, jsonify, request, send_file, session
+from werkzeug.exceptions import HTTPException
 
 HEX64=re.compile(r"^[0-9a-f]{64}$")
 KEY=re.compile(r"^[0-9a-f]{32}$")
@@ -37,13 +38,13 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
     key=hmac.digest(secret,("fleetai:local-signing:receipt:v1:"+active_rules).encode(),"sha256")
     def mac(data):
         return hmac.new(key,json.dumps(data,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode(),"sha256").hexdigest()
-    def body(fields):
+    def body(fields, optional=()):
         if request.query_string or not same_origin():
             abort(403)
         if not request.is_json or (request.content_length or 0)>4096:
             abort(400)
         b=request.get_json(silent=True)
-        if not isinstance(b,dict) or set(b) not in (set(fields),set(fields)|{"invite","purpose"}):
+        if not isinstance(b,dict) or set(b) not in (set(fields),set(fields)|{"invite","purpose"},set(fields)|{"invite","purpose"}|set(optional)):
             abort(400)
         return b
     def challenge(b):
@@ -73,7 +74,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
     def local_sign_issue():
         ready();write_guard()
         owner=api_owner()
-        b=body(("digest","nonce","originals_checked","approved_document","rules"))
+        b=body(("digest","nonce","originals_checked","approved_document","rules"),("assignment_name","assignment_approved"))
         d,n=challenge(b)
         car_code=None
         if "invite" in b:
@@ -81,6 +82,12 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
             car_code=invites.validate(b["invite"],owner,b["purpose"])
         if b["originals_checked"] is not True or b["approved_document"] is not True or b["rules"]!=active_rules:
             abort(400)
+        plan=None
+        if "assignment_name" in b:
+            if invites is None or b.get("purpose")!="contract":abort(400)
+            plan=invites.plan_assignment(b["invite"],owner,b["assignment_name"],b["assignment_approved"])
+        if real and b.get("purpose")=="contract" and invites.needs_assignment(b["invite"],owner) and plan is None:
+            return jsonify(ok=False,message="Для свободной машины подтвердите назначение после фотоконтроля."),400
         now=int(time.time())
         with lock:
             clean(now)
@@ -89,7 +96,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
             code=f"{secrets.randbelow(100_000_000):08d}"
             pending[n]={"digest":d,"code_mac":mac([n,d,code]),"issued":now,"expires":now+TTL,
                         "owner":mac(["owner",owner]),"owner_identifier":owner,"attempts":0,"consumed":False,
-                        "invite":b.get("invite"),"purpose":b.get("purpose")}
+                        "invite":b.get("invite"),"purpose":b.get("purpose"),"assignment_plan":plan}
         return jsonify(code=code,expires=now+TTL,car_code=car_code)
     @app.post("/contract-local/sign")
     def local_sign_confirm():
@@ -111,7 +118,7 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
             cabinet_url=None
             if r["invite"] is not None:
                 if invites is None:abort(400)
-                cabinet_url=invites.confirm(r["invite"],r["owner_identifier"],r["purpose"],n)
+                cabinet_url=invites.confirm(r["invite"],r["owner_identifier"],r["purpose"],n,assignment_plan=r["assignment_plan"]) if r["assignment_plan"] is not None else invites.confirm(r["invite"],r["owner_identifier"],r["purpose"],n)
             r["consumed"]=True
             r["code_mac"]=""
             receipt={"v":1,"digest":d,"nonce":n,"owner_ref":r["owner"],"owner_confirmed_at":r["issued"],
@@ -133,6 +140,24 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
         receipt["proof"]=mac(receipt)
         return jsonify(receipt=receipt,cabinet_url="/d/demo#cabinet")
 
+    @app.post("/contract-local/real-photoact")
+    def local_real_photoact():
+        # A driver photo checklist is not a second signature. The original owner
+        # code authorizes a specific assignment only under the existing gates.
+        if not real or preview or invites is None:abort(503)
+        b=body(("digest","invite","contract_nonce","accepted_document"))
+        if set(b)!={"digest","invite","contract_nonce","accepted_document"}:abort(400)
+        d=b["digest"];n=b["contract_nonce"]
+        if not isinstance(d,str) or not HEX64.fullmatch(d) or not isinstance(n,str) or not KEY.fullmatch(n) or b["accepted_document"] is not True:abort(400)
+        try:owner,contract_at,nonce,at,cabinet=invites.complete_real_photoact(b["invite"],n,d)
+        except HTTPException as error:
+            if error.code==409:return jsonify(ok=False,message="Выдача приостановлена: владелец должен проверить доступность машины, тариф и предыдущий расчёт."),409
+            raise
+        receipt={"v":1,"digest":d,"nonce":nonce,"owner_ref":mac(["owner",owner]),"owner_confirmed_at":contract_at,
+                 "driver_confirmed_at":at,"rules":active_rules,"kind":"driver-photo-check-evidence"}
+        receipt["proof"]=mac(receipt)
+        return jsonify(receipt=receipt,cabinet_url=cabinet)
+
     @app.post("/contract-local/owner/verify")
     def local_sign_verify():
         ready();write_guard()
@@ -145,5 +170,5 @@ def register(app, static_dir, *, api_owner, write_guard, same_origin, invites=No
         if not isinstance(r,dict) or set(r)!=fields or not isinstance(r["proof"],str): abort(400)
         expected=mac({k:v for k,v in r.items() if k!="proof"})
         ok=(hmac.compare_digest(expected,r["proof"]) and r["digest"]==b["digest"]
-            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==active_rules and (r["kind"]==evidence_kind or (preview and r["kind"]=="test-only-photo-check")))
+            and r["owner_ref"]==mac(["owner",owner]) and r["rules"]==active_rules and (r["kind"]==evidence_kind or (preview and r["kind"]=="test-only-photo-check") or (real and r["kind"]=="driver-photo-check-evidence")))
         return jsonify(valid=ok)
