@@ -1,5 +1,5 @@
 from pathlib import Path
-import threading, tempfile, os
+import threading, tempfile, os, subprocess
 from flask import Flask,request,session,abort,jsonify
 from werkzeug.serving import make_server
 from playwright.sync_api import sync_playwright
@@ -65,8 +65,16 @@ with sync_playwright() as pw:
  code=o.locator("#code").inner_text()
  d.locator("#sign-code").fill(code);d.locator("#sign-accept").check();d.locator("#sign-confirm").click()
  d.locator("#sign-status").get_by_text(__import__("re").compile("Учебный код подтверждён")).wait_for()
+ with d.expect_download() as pdf_download:
+  d.locator("#download-pdf").click()
+ with tempfile.TemporaryDirectory() as t:
+  pdf=Path(t)/"contract.pdf";pdf_download.value.save_as(pdf)
+  assert pdf_download.value.suggested_filename.endswith(".pdf")
+  assert pdf.read_bytes().startswith(b"%PDF-1.4")
+  info=subprocess.check_output(["pdfinfo",str(pdf)],text=True)
+  assert "A4" in info and int(__import__("re").search(r"Pages:\s+(\d+)",info)[1])>=2
  with d.expect_download() as download:
-  d.locator("#download-signed").click()
+  d.locator("details").filter(has=d.locator("#download-signed")).locator("summary").click();d.locator("#download-signed").click()
  with tempfile.TemporaryDirectory() as t:
   path=Path(t)/"sample.json";download.value.save_as(path)
   o.locator("#signed-file").set_input_files(str(path));o.locator("#verify").click()
@@ -89,7 +97,13 @@ with sync_playwright() as pw:
   o.locator("#code").get_by_text(__import__("re").compile(r"^\d{8}$")).wait_for()
   d.locator("#code").fill(o.locator("#code").inner_text());d.locator("#accept").check();d.locator("#confirm").click()
   d.locator("#sign-status").get_by_text(__import__("re").compile("Учебный код подтверждён")).wait_for()
-  with d.expect_download() as download: d.locator("#download").click()
+  with d.expect_download() as pdf_download:
+   d.locator("#download-pdf").click()
+  pdf=Path(t)/"photoact.pdf";pdf_download.value.save_as(pdf)
+  assert pdf_download.value.suggested_filename.endswith(".pdf")
+  info=subprocess.check_output(["pdfinfo",str(pdf)],text=True)
+  assert "A4" in info and int(__import__("re").search(r"Pages:\s+(\d+)",info)[1])>=5
+  with d.expect_download() as download: d.locator("details").filter(has=d.locator("#download")).locator("summary").click();d.locator("#download").click()
   path=Path(t)/"act.json";download.value.save_as(path)
   o.locator("#signed-file").set_input_files(str(path));o.locator("#verify").click()
   o.locator("#result").get_by_text(__import__("re").compile("Учебная квитанция")).wait_for()

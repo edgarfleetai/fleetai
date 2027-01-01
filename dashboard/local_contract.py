@@ -2,6 +2,7 @@
 from flask import abort, request, send_file
 
 FILES = {
+    "local-pdf.js": ("local-pdf.js", "application/javascript"),
     "local-photoact.js": ("local-photoact.js", "application/javascript"),
     "local-sign-owner.js": ("local-sign-owner.js", "application/javascript"),
     "local-contract.js": ("local-contract.js", "application/javascript"),

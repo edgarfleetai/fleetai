@@ -39,7 +39,7 @@ with sync_playwright() as pw:
  d.locator("#sign-code").fill(code);d.locator("#sign-accept").check();d.locator("#sign-confirm").click()
  d.locator("#sign-status").get_by_text(__import__("re").compile("Подтверждение получено")).wait_for()
  with d.expect_download() as download:
-  d.locator("#download-signed").click()
+  d.locator("details").filter(has=d.locator("#download-signed")).locator("summary").click();d.locator("#download-signed").click()
  with tempfile.TemporaryDirectory() as t:
   path=Path(t)/"sample.json";download.value.save_as(path)
   o.locator("#signed-file").set_input_files(str(path));o.locator("#verify").click()

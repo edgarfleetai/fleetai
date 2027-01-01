@@ -91,7 +91,7 @@ const signApi=async(path,body)=>{
 };
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const hash=async text=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))));
-function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
+function resetSign(){signEpoch++;proof=null;lockedText="";challenge=null;$("signing").hidden=true;$("challenge").value="";$("sign-code").value="";$("sign-accept").checked=false;$("sign-confirm").disabled=true;$("download-signed").disabled=true;$("download-pdf").disabled=true;$("pdf-status").textContent="";$("photoact-link").hidden=true;$("photoact-link").removeAttribute("href");}
 signApi("signing-status").then(j=>{signingReady=j.ready;previewMode=j.preview;rules=j.rules;if(j.ready&&!j.preview)$("sample").hidden=true;}).catch(()=>{});
 async function setChallenge(){
  resetSign();if(!signingReady)return;
@@ -112,9 +112,16 @@ $("sign-confirm").onclick=async()=>{
  try{const j=await signApi("sign",{...c,code,accepted_document:true,rules});
  if(epoch!==signEpoch)return;
  proof=j.receipt;$("sign-status").textContent=previewMode?"Учебный код подтверждён. Это НЕ электронная подпись и не начало аренды.":"Подтверждение получено. Сохраните экземпляр и передайте владельцу лично. Это не запускает аренду.";
- $("download-signed").disabled=false;$("print").disabled=true;
+ $("download-signed").disabled=false;$("download-pdf").disabled=false;$("print").disabled=true;
  $("photoact-link").href="/contract-local/photoact#"+new URLSearchParams({invite:inviteToken,contract:proof.nonce,car:$("car").value,vin:$("vin").value,kind:"handover"}).toString();$("photoact-link").hidden=false;
  }catch(e){if(epoch===signEpoch){$("sign-status").textContent=e.message;$("sign-confirm").disabled=false;}}
+};
+$("download-pdf").onclick=async()=>{
+ if(!proof||!lockedText)return;
+ const epoch=signEpoch,receipt=proof,current=lockedText;const button=$("download-pdf");button.disabled=true;$("pdf-status").textContent="Формируем PDF…";
+ try{const blob=await FleetPdf.create(current,receipt);if(epoch!==signEpoch)return;FleetPdf.download(blob,"Договор-Клевер-Парк-"+receipt.nonce.slice(0,8)+".pdf");$("pdf-status").textContent="PDF готов. Проверьте папку загрузок.";}
+ catch(_){if(epoch===signEpoch)$("pdf-status").textContent="Не удалось сформировать PDF. Попробуйте ещё раз.";}
+ finally{if(epoch===signEpoch)button.disabled=false;}
 };
 $("download-signed").onclick=()=>{
  if(!proof||!lockedText)return;
