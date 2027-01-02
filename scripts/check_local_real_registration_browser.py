@@ -34,12 +34,43 @@ with tempfile.TemporaryDirectory() as root:
             bodies=[];driver.on("request",lambda r:bodies.append(r.post_data or ""))
             owner.goto(origin+"/login");owner.locator('input[name="username"]').fill("owner");owner.locator('input[name="password"]').fill("synthetic-browser-password")
             owner.get_by_role("button",name="Войти").click();owner.wait_for_url(origin+"/")
+            # Owner-only vehicle records and local encrypted file attachment.
+            owner.locator('#nav a[href="#cars"]').click()
+            owner.locator('[data-car="V-897"]').first.click()
+            owner.get_by_role("tab",name="Документы").click()
+            panel=owner.locator("#carDocsPanel")
+            panel.get_by_text("X0000000000000000",exact=True).wait_for()
+            private_password="only-synthetic-password"
+            private_receipt=tmp/"vehicle-test.pdf"
+            private_receipt.write_bytes(b"%PDF-1.4 synthetic vehicle document")
+            owner_posts=[]
+            owner.on("request",lambda r:owner_posts.append(r.url) if r.method=="POST" else None)
+            panel.locator("#carDocPassword").fill(private_password)
+            panel.locator('input[aria-label="Прикрепить СТС"]').set_input_files(str(private_receipt))
+            panel.get_by_text("СТС · сохранён локально",exact=True).wait_for()
+            owner.locator("#layer [data-close]").last.click()
+            owner.reload()
+            owner.locator('[data-car="V-897"]').first.click()
+            owner.get_by_role("tab",name="Документы").click()
+            panel.get_by_text("СТС · сохранён локально",exact=True).wait_for()
+            row=panel.locator(".row").filter(has_text="СТС · сохранён локально")
+            panel.locator("#carDocPassword").fill("wrong-synthetic-password")
+            row.get_by_role("button",name="Скачать").click()
+            panel.get_by_text("Не удалось открыть: проверьте пароль.").wait_for()
+            panel.locator("#carDocPassword").fill(private_password)
+            with owner.expect_download() as downloaded: row.get_by_role("button",name="Скачать").click()
+            assert Path(downloaded.value.path()).read_bytes()==private_receipt.read_bytes()
+            assert not owner_posts
+            owner.locator("#layer [data-close]").last.click()
+            owner.locator('#nav a[href="#home"]').click()
             driver.goto(origin+"/contract-local");driver.locator("#begin-registration").click();driver.locator("#catalog-list button").click();driver.locator("#identity-step").wait_for()
             for key,val in {"name":"ТЕСТОВ ТЕСТ ТЕСТОВИЧ","series":"1234","number":"567890"}.items():driver.locator("#"+key).fill(val)
             assert driver.locator("#vin").input_value()=="X0000000000000000"
             assert driver.locator("#vin").get_attribute("readonly") is not None
             driver.locator("#prepare").click();driver.locator("#continue-sign").click()
-            owner.goto(origin+"/contract-local/owner");owner.locator("#challenge").fill(driver.locator("#challenge").input_value())
+            owner.get_by_role("button",name="Подтвердить договор",exact=True).click()
+            assert owner.url==origin+"/#home"
+            owner.locator("#ownerSigningPanel #challenge").fill(driver.locator("#challenge").input_value())
             owner.locator("#original").check();owner.locator("#approved").check()
             if operational:owner.locator("#assignment-name").wait_for(state="hidden");assert owner.locator("#assignment-name").is_disabled()
             else:owner.locator("#assignment-name").fill("Служебный тест 897")
@@ -76,6 +107,32 @@ with tempfile.TemporaryDirectory() as root:
                 assert __import__("re").fullmatch(r"Водитель-[0-9A-F]{12}",name) if operational else name=="Служебный тест 897"
                 assert c.execute(text("SELECT COUNT(*) FROM driver_wallet_transactions WHERE car_code='897' AND comment LIKE 'V7_START:%'")).scalar()==1
             assert not any("ТЕСТОВ" in body or "567890" in body or "data:image" in body for body in bodies)
+            # Existing real expense cabinet, with synthetic receipt. No changes until owner approves.
+            with engine.connect() as c:
+                wallet_before=c.execute(text("SELECT COALESCE(SUM(amount),0) FROM driver_wallet_transactions WHERE car_code='897'")).scalar()
+                ops_before=c.execute(text("SELECT COUNT(*) FROM operations")).scalar()
+            driver.locator("#exAmt").fill("700")
+            driver.locator("#exCom").fill("Тестовый чек")
+            driver.locator("#exPhoto").set_input_files(str(tmp/"front.jpg"))
+            driver.locator("#exSend").click()
+            driver.locator("#exList").get_by_text(__import__("re").compile("На проверке")).wait_for()
+            with engine.connect() as c:
+                assert c.execute(text("SELECT COALESCE(SUM(amount),0) FROM driver_wallet_transactions WHERE car_code='897'")).scalar()==wallet_before
+            owner.locator("[data-close]").last.click()
+            owner.locator('#nav a[href="#rent"]').click()
+            row=owner.locator("#claimBox .row").filter(has_text="Тестовый чек")
+            row.wait_for()
+            with owner.expect_popup() as popup: row.get_by_role("link",name="Фото").click()
+            assert popup.value.url.endswith("/photo")
+            popup.value.close()
+            owner.once("dialog",lambda d:d.accept())
+            row.get_by_role("button",name="Утвердить").click()
+            row.wait_for(state="detached")
+            with engine.connect() as c:
+                assert c.execute(text("SELECT COALESCE(SUM(amount),0) FROM driver_wallet_transactions WHERE car_code='897'")).scalar()==wallet_before+700
+                assert c.execute(text("SELECT COUNT(*) FROM operations")).scalar()==ops_before
+            driver.reload()
+            driver.locator("#exList").get_by_text(__import__("re").compile("Утверждено")).wait_for()
             browser.close()
-            print("PASS: "+("ID-only operational" if operational else "real-mode")+" isolated browser: one contract code, photo checklist, actual cabinet login, unchanged tariffs")
+            print("PASS: "+("ID-only operational" if operational else "real-mode")+" isolated browser: one contract code, photo checklist, actual cabinet login, unchanged tariffs; owner receipt photo and approval")
     finally:server.shutdown()

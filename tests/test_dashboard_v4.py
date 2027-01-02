@@ -255,6 +255,29 @@ def test_rent_uses_old_fleetai_calculation(fin_dash):
     assert r['daily_rent'] == 185_700 and r['debts'][0]['reason'] == 'штраф'
 
 
+def test_rent_hides_former_debts_without_changing_ledger(fin_dash):
+    from datetime import datetime
+    eng = create_engine(fin_dash.engine_url)
+    with eng.begin() as conn:
+        conn.execute(text("UPDATE cars SET driver = 'Иван' WHERE code = '621'"))
+        conn.execute(text("UPDATE cars SET driver = '' WHERE code = '897'"))
+        conn.execute(text("INSERT INTO driver_wallet_transactions (driver_name, car_code, amount, transaction_type, source, date) "
+                          "VALUES ('Иван', '621', -1500, 'daily_rent', 'manual', :d)"), {'d': datetime.now()})
+        conn.execute(text("INSERT INTO driver_debts (driver_name, car_code, original_amount, paid_amount, balance, status, reason, created_at) "
+                          "VALUES (' иВАН ', '621', 3000, 0, 3000, 'open', 'штраф', :d), "
+                          "('Бывший', '621', 7000, 0, 7000, 'open', 'старый долг', :d), "
+                          "('Другой', '897', 4000, 0, 4000, 'open', 'старый долг', :d)"), {'d': datetime.now()})
+    client = fin_dash.test_client()
+    login(client)
+    rows = {r['code']: r for r in client.get('/api/v4/rent', base_url=BASE).get_json()['rentals']}
+    assert rows['621']['wallet'] == -150_000
+    assert rows['621']['debt_total'] == 300_000
+    assert [d['reason'] for d in rows['621']['debts']] == ['штраф']
+    assert rows['897']['debt_total'] == 0 and not rows['897']['debts']
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*), SUM(balance) FROM driver_debts")).one() == (3, 14000)
+
+
 def test_contracts_hide_personal_data(fin_dash):
     eng = create_engine(fin_dash.engine_url)
     with eng.begin() as c:

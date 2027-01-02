@@ -4,6 +4,7 @@ const messages={
   owner_digest:["Утренняя сводка автопарка","Откройте диспетчерскую: баланс, ремонты и контроль парка.","/#alerts"],
   owner_critical:["Требуется внимание","В автопарке новая критическая ситуация. Проверьте уведомления.","/#alerts"],
   owner_fine:["Новый штраф на проверку","Откройте раздел штрафов и проверьте постановление.","/#fines"],
+  owner_expense:["Новый чек на проверку","Откройте аренду и проверьте заявку водителя.","/#rent"],
   owner_test:["Уведомления подключены","Тестовое уведомление FleetAI.","/#alerts"]
 };
 self.addEventListener("push", e=>{
@@ -15,7 +16,7 @@ self.addEventListener("push", e=>{
 self.addEventListener("notificationclick",e=>{
   e.notification.close();
   e.waitUntil((async()=>{
-    const target=e.notification.data?.url==="/#fines"?"/#fines":"/#alerts";
+    const target=["/#fines","/#rent"].includes(e.notification.data?.url)?e.notification.data.url:"/#alerts";
     const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});
     const owner=windows.find(w=>new URL(w.url).origin===self.location.origin&&new URL(w.url).pathname==="/");
     if(owner){await owner.navigate(target);await owner.focus();}

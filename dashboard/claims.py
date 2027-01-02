@@ -73,12 +73,16 @@ def register(app, engine, *, api_owner, write_guard, clear_cache, audit, writes_
             claim = s.get(Claim, claim_id)
             if not claim:
                 abort(404)
-            return send_file(io.BytesIO(claim.photo), mimetype="image/jpeg")
+            response = send_file(io.BytesIO(claim.photo), mimetype="image/jpeg")
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
 
     @app.post("/api/v4/rent/claims/<int:claim_id>")
     def rent_claim_review(claim_id):
         write_guard()
-        approve = bool(((request.get_json(silent=True) or {}).get("data") or {}).get("approve"))
+        approve = ((request.get_json(silent=True) or {}).get("data") or {}).get("approve")
+        if not isinstance(approve, bool):
+            return _fail("Укажите решение по чеку")
         with fleet_db.Session() as s:
             claim = s.get(Claim, claim_id)
             if not claim:
