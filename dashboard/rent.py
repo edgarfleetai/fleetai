@@ -48,9 +48,13 @@ def rent_overview(engine):
             wallet = s.query(func.coalesce(func.sum(DriverWalletTransaction.amount), 0)).filter(
                 func.trim(DriverWalletTransaction.car_code) == code).scalar() or 0
             calc = calculate_driver_payment(s, car) if (car.driver or "").strip() else {}
+            # This is the current assignment view, not the historical debt ledger.
+            # Former drivers' debt records remain unchanged in the separate ledger.
+            driver_key = (car.driver or "").strip().casefold()
             debts = [{"driver_name": d.driver_name, "balance": d.balance, "reason": d.reason,
                       "created_at": _iso(d.created_at)} for d in s.query(DriverDebt).filter(
-                          func.trim(DriverDebt.car_code) == code, DriverDebt.balance > 0).all()]
+                          func.trim(DriverDebt.car_code) == code, DriverDebt.balance > 0).all()
+                     if driver_key and (d.driver_name or "").strip().casefold() == driver_key]
             last = s.query(DriverWalletTransaction).filter(
                 func.trim(DriverWalletTransaction.car_code) == code).order_by(
                 DriverWalletTransaction.date.desc(), DriverWalletTransaction.id.desc()).limit(8).all()

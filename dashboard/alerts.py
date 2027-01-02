@@ -9,7 +9,7 @@ from sqlalchemy import Column, Integer, String, Float, Boolean, func, inspect, s
 from sqlalchemy.orm import declarative_base, Session
 
 from fleetai import auth
-from fleetai.models import Car, Downtime, DriverWalletTransaction as Tx
+from fleetai.models import Car, Downtime, DriverWalletTransaction as Tx, DriverExpenseClaim as Claim
 from . import data, fines
 
 Base = declarative_base()
@@ -176,7 +176,13 @@ def collect(engine, rentals, service_data, repairs_data, positions_data, finance
         cfg=settings(s)
         ds=deadlines(s)
         paused=paused_codes(s,now)
-    groups=[]
+        # Pending receipts are business actions, not balance warnings. Show even
+        # when balance reminders are turned off. Never include personal details.
+        receipt_rows = s.execute(select(Claim.id, Claim.car_code, Claim.amount)
+            .where(Claim.status == "pending").order_by(Claim.id)).all() if inspect(s.connection()).has_table(Claim.__tablename__) else []
+    groups=[item("expense:"+str(cid),"balance",code,"warning",
+                 "Новый чек на проверку",f"Расход {rub(amount*100)}. Проверьте фото и примите решение.","#rent")
+            for cid,code,amount in receipt_rows]
     if cfg["balance"]:
         groups += balance_rules(rentals,paused,now)
     if cfg["repairs"]:

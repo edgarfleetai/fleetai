@@ -82,6 +82,11 @@ def _state(report, previous, drafts):
         # Historical rent-period amounts need reconciliation, not urgent push.
         if ident.startswith("period:"):
             continue
+        if ident.startswith("expense:"):
+            current[ident] = 0
+            if ident not in previous:
+                changed.add("owner_expense")
+            continue
         if severity != "critical":
             continue
         deficit, daily = int(row.get("deficit", 0)), int(row.get("daily_rent", 0))
@@ -135,6 +140,8 @@ def notify_due(app, read_engine, write_engine, load_summary, *, now=None, sender
                 kind = "owner_digest"
             elif "owner_fine" in changed:
                 kind = "owner_fine"
+            elif "owner_expense" in changed:
+                kind = "owner_expense"
             elif "owner_critical" in changed:
                 kind = "owner_critical"
             else:
@@ -143,16 +150,14 @@ def notify_due(app, read_engine, write_engine, load_summary, *, now=None, sender
                 continue
             sub.last_attempt = now.timestamp()
             if _send(app, s, sub, kind, sender):
-                # If both changes occurred, a single push tells the owner to open
-                # the center; fine-specific notification links to the fines tab.
+                # Keep unseen events pending when one kind takes priority.
                 if kind == "owner_digest":
                     sub.last_digest = day
-                    current = {k:v for k,v in current.items() if not k.startswith("fine:") or k in previous}
-                elif kind == "owner_fine" and "owner_critical" in changed:
-                    current = {k:v for k,v in current.items() if k.startswith("fine:") or k in previous}
-                    for k,v in previous.items():
-                        if k in current and not k.startswith("fine:"):
-                            current[k] = v
+                    current = {k:v for k,v in current.items() if not k.startswith(("fine:", "expense:")) or k in previous}
+                elif kind in ("owner_fine", "owner_expense"):
+                    prefix = "fine:" if kind == "owner_fine" else "expense:"
+                    current = {k:(previous[k] if k in previous and not k.startswith(prefix) else v)
+                               for k,v in current.items() if k.startswith(prefix) or k in previous}
                 sub.seen = json.dumps(current)
                 sent += 1
             s.commit()

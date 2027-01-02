@@ -1,5 +1,8 @@
 (()=>{
-"use strict";const $=id=>document.getElementById(id);let csrf="",rules="",enabled=false,previewMode=false,operationalMode=false;
+"use strict";
+function mount(root){
+root.innerHTML='<section><p id="status" role="status">Проверяем доступ…</p><p>Проверьте оригинал паспорта и полную версию договора на устройстве водителя. Сверьте контрольный номер на его экране. Код сообщите только этому водителю лично.</p><label>Контрольный номер с телефона водителя<textarea id="challenge" rows="3" maxlength="160" autocomplete="off"></textarea></label><label><input type="checkbox" id="original">Личность проверена по оригиналу.</label><label><input type="checkbox" id="approved">Я прочитал и подтверждаю именно представленную версию договора.</label><section id="assignment-options" hidden><h3>Назначение водителя</h3><p id="assignment-note">Можно указать служебное имя или оставить пустым: код водителя присвоится автоматически. Паспортные данные и телефон здесь не нужны.</p><label id="assignment-name-label">Имя для диспетчерской (необязательно)<input id="assignment-name" maxlength="100" autocomplete="off"></label><label><input id="assignment-approve" type="checkbox">После подтверждения договора и фотоконтроля назначить водителя, открыть кабинет и запустить аренду по действующим правилам. Стартовый баланс 0 ₽.</label></section><button id="issue" disabled type="button">Выдать одноразовый код</button><p id="code"></p><p id="expiry"></p></section><section><h2>Проверить сохранённый экземпляр</h2><p>Файл читается на этом устройстве. Сервер получает только контрольную сумму и квитанцию, не текст договора.</p><input type="file" id="signed-file" accept=".json,application/json"><button id="verify" disabled type="button">Проверить целостность</button><p id="result" role="status"></p><pre id="document"></pre><div id="photos"></div></section>';
+const $=id=>root.querySelector("#"+id);let csrf="",rules="",enabled=false,previewMode=false,operationalMode=false;
 async function api(url,body){
  const r=await fetch(url,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json","X-CSRF":csrf}:{},credentials:"same-origin",cache:"no-store",body:body?JSON.stringify(body):undefined});
  if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.message||"Операция недоступна или срок кода истёк.");}return r.json();
@@ -45,5 +48,9 @@ $("verify").onclick=async()=>{
  if(act)for(const p of j.photos){const box=document.createElement("section"),title=document.createElement("p"),img=document.createElement("img");title.textContent=p.slot+" · "+p.captured_at;img.src=p.image;img.alt=p.slot;box.append(title,img);$("photos").append(box);}
  }catch(e){$("result").textContent=e.message;}finally{$("signed-file").value="";$("verify").disabled=!enabled;}
 };
-window.addEventListener("pagehide",()=>{$("photos").replaceChildren();for(const id of ["challenge","code","expiry","document","result","signed-file","assignment-name"]){const el=$(id);if("value" in el)el.value="";else el.textContent="";}});
+return ()=>{$("original").checked=$("approved").checked=$("assignment-approve").checked=false;$("photos").replaceChildren();for(const id of ["challenge","code","expiry","document","result","signed-file","assignment-name"]){const el=$(id);if("value" in el)el.value="";else el.textContent="";}};
+}
+window.mountLocalOwnerSigning=mount;
+const standalone=document.getElementById("local-owner-signing");
+if(standalone)window.addEventListener("pagehide",mount(standalone));
 })();

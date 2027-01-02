@@ -367,6 +367,9 @@ def create_app(config=None):
             abort(401)
         return owner
 
+    from . import car_documents
+    car_documents.register(app, engine, api_owner)
+
     @app.get("/api/v4/fleet")
     def fleet():
         owner = api_owner()

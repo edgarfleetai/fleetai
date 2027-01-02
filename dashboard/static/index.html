@@ -3,6 +3,7 @@
 <link rel="manifest" href="/owner-manifest.webmanifest">
 <link rel="apple-touch-icon" href="/driver-icon.png">
 <script src="/owner-push.js" defer></script>
+<script src="/contract-local/assets/local-sign-owner.js" defer></script>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap">
@@ -236,6 +237,21 @@ td.r,th.r{text-align:right}
 .modal form,.modal .mb{padding:10px 20px 20px;display:flex;flex-direction:column;gap:12px}
 .modal .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .modal .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+#ownerSigningPanel section{display:grid;gap:13px;border:1px solid var(--stroke);border-radius:14px;padding:12px}
+#ownerSigningPanel > section+section{margin-top:12px}
+#ownerSigningPanel p{margin:0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+#ownerSigningPanel label{display:block;font-size:14px;line-height:1.55}
+#ownerSigningPanel textarea,#ownerSigningPanel input:not([type=checkbox]){width:100%;margin-top:6px;border:1px solid var(--stroke-2);background:var(--glass-3);border-radius:10px;padding:10px;color:var(--fg);font:inherit}
+#ownerSigningPanel button{width:100%;border:1px solid var(--stroke-2);border-radius:12px;background:var(--lime);color:var(--lime-fg);font:inherit;font-weight:700;padding:12px;cursor:pointer}
+#ownerSigningPanel button:disabled{opacity:.5;cursor:default}
+#ownerSigningPanel #code{font-size:32px;font-weight:800;letter-spacing:4px;color:var(--accent-ink)}
+#ownerSigningPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto}
+#ownerSigningPanel img{max-width:100%;max-height:300px;border-radius:10px}
+#ownerSigningPanel [hidden]{display:none!important}
+#carDocsPanel{display:grid;gap:12px;min-width:0}
+#carDocsPanel .row{flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border-radius:12px;margin:6px 0}
+#carDocsPanel .row input[type=file]{min-width:0;max-width:100%}
+#carDocsPanel .v{overflow-wrap:anywhere}
 .err{color:var(--bad);font-size:12.5px;min-height:1em}
 .cbox{border:1px solid var(--stroke);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:6px;background:var(--glass)}
 .cbox .big{font-size:30px}
@@ -352,7 +368,7 @@ td.r,th.r{text-align:right}
       <div class="brand"><span class="logo">FA</span><span>FleetAI</span></div>
       <nav class="pillnav" id="nav" aria-label="Разделы"><span class="ind" id="ind"></span></nav>
       <div class="tools">
-        <button class="btn" data-x="ai" aria-label="ИИ-помощник" style="padding:7px 12px">__I_spark__ Помощник</button><button class="btn lime" data-x="op" aria-label="Новая операция" style="padding:7px 12px">__I_plus__ Операция</button><button class="ibtn" data-x="search" aria-label="Поиск">__I_search__</button>
+        <button class="btn" data-local-owner>Подтвердить договор</button><button class="btn" data-x="ai" aria-label="ИИ-помощник" style="padding:7px 12px">__I_spark__ Помощник</button><button class="btn lime" data-x="op" aria-label="Новая операция" style="padding:7px 12px">__I_plus__ Операция</button><button class="ibtn" data-x="search" aria-label="Поиск">__I_search__</button>
         <button class="ibtn" data-x="logout" aria-label="Выйти" title="Выйти">__I_arrow__</button>
         <button class="ibtn hide-sm" data-x="theme" aria-label="Сменить тему">__I_moon__</button>
         <span class="avatar" title="Владелец" id="me">··</span>
@@ -365,6 +381,7 @@ td.r,th.r{text-align:right}
 </div>
 <div id="layer"></div>
 
+<script src="/owner-car-documents.js"></script>
 <script>
 (function(){
 "use strict";
@@ -1043,7 +1060,7 @@ VIEWS.contracts=async function(){shell("Договоры");try{if(!CTR)CTR=await
   if(!onView("contracts"))return;
   const c=CTR.contracts,signed=c.filter(x=>x.status==="signed");if(CTR.old_site)OLD_SITE=CTR.old_site;
   $("#page").innerHTML=`
-  <div class="phead"><h1><span>Договоры</span></h1>${hstat("check",signed.length,"подписано")}${hstat("alert",c.length-signed.length,"не подписано")}<div class="acts"><button class="btn lime" data-ctrnew>${ico("plus",14)} Новый договор</button></div></div>
+  <div class="phead"><h1><span>Договоры</span></h1>${hstat("check",signed.length,"подписано")}${hstat("alert",c.length-signed.length,"не подписано")}<div class="acts"><button class="btn lime" data-local-owner>Подтвердить договор кодом</button><button class="btn" data-ctrnew>${ico("plus",14)} Новый договор</button></div></div>
   <section class="panel glass"><header><h2>Договоры аренды</h2><span class="sub">${c.length}</span></header>
     <div class="tbl-wrap"><table><thead><tr><th>Создан</th><th>Машина</th><th>Водитель</th><th>Гражданство</th><th>Статус</th><th>Начало аренды</th><th class="r">Аренда в сутки</th><th class="r">Депозит</th><th>Подписан</th></tr></thead><tbody>
     ${c.map(x=>`<tr data-ctr="${esc(x.id)}" style="cursor:pointer"><td class="num">${d2(x.created_at)}</td><td>${esc(x.car)}</td><td>${esc(x.driver||"—")}</td><td>${esc(CIT_SHORT[x.citizenship]||x.citizenship)}</td><td>${tag((CST[x.status]||[x.status])[0],(CST[x.status]||[0,"t-mute"])[1])}</td><td class="num">${esc(x.start||"—")}</td><td class="r">${x.daily_rent?money(x.daily_rent,""):"—"}</td><td class="r">${x.deposit?money(x.deposit,""):"—"}</td><td class="num">${x.signed_at?d2(x.signed_at):"—"}</td></tr>`).join("")||`<tr><td colspan="9" style="color:var(--muted)">Договоров нет</td></tr>`}
@@ -1360,15 +1377,18 @@ const STUB={rent:["Аренда",["Активные аренды с услови
 function stub(v){return function(){const [t,items]=STUB[v];$("#page").innerHTML=`<div class="phead"><h1><span>${t}</span></h1></div><section class="glass"><div class="empty"><h2>Раздел в разработке</h2><span>Что в нём будет:</span><ul>${items.map(i=>`<li>${esc(i)}</li>`).join("")}</ul></div></section>`;};}
 
 /* ===== layer ===== */
-function closeLayer(){const had=!!$("#layer").innerHTML;$("#layer").innerHTML="";document.body.style.overflow="";if(had&&typeof OPD!=="undefined"&&OPD.res&&OPD.res.some(r=>r.ok)){OPD.res=null;const v=(location.hash||"#home").slice(1);(VIEWS[v]||VIEWS.home)();}}
-function openLayer(html){$("#layer").innerHTML=`<div class="scrim" data-close></div>${html}`;document.body.style.overflow="hidden";const f=$("#layer [autofocus]")||$("#layer button, #layer input");f&&f.focus();}
+let signingCleanup=null;
+function clearSigning(){if(signingCleanup){signingCleanup();signingCleanup=null;}}
+function closeLayer(){clearSigning();const had=!!$("#layer").innerHTML;$("#layer").innerHTML="";document.body.style.overflow="";if(had&&typeof OPD!=="undefined"&&OPD.res&&OPD.res.some(r=>r.ok)){OPD.res=null;const v=(location.hash||"#home").slice(1);(VIEWS[v]||VIEWS.home)();}}
+function openLayer(html){clearSigning();$("#layer").innerHTML=`<div class="scrim" data-close></div>${html}`;document.body.style.overflow="hidden";const f=$("#layer [autofocus]")||$("#layer button, #layer input");f&&f.focus();}
 function carDrawer(id,tab="overview"){const c=carById(id),d=drvById(c.driver),ops=ledger.filter(e=>e.car===id);
-  const tabs=[["overview","Обзор"],["fin","Финансы"],["to","ТО и пробег"],["hist","История"],["plates","Госномера"],["wialon","Wialon"]];let body="";
+  const tabs=[["overview","Обзор"],["documents","Документы"],["fin","Финансы"],["to","ТО и пробег"],["hist","История"],["plates","Госномера"],["wialon","Wialon"]];let body="";
+  if(tab==="documents"){body=`<div id="carDocsPanel" data-car="${esc(c.code)}"><div class="note">Загрузка…</div></div>`;setTimeout(()=>carDocPanel(c.code,getJSON,esc),0);}
   if(tab==="hist"){if(!c.hist){getJSON("/api/v4/history?days=365&car="+encodeURIComponent(c.code)).then(d=>{c.hist=d.events;carDrawer(id,"hist");}).catch(()=>{});body=`<div class="note">Загрузка…</div>`;}
     else body=`<div class="glass"><div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Что изменилось</th><th>Где</th></tr></thead><tbody>${c.hist.length?c.hist.map(e=>`<tr><td class="num" style="white-space:nowrap">${esc(e.ts.replace("T"," "))}</td><td style="white-space:normal">${esc(e.summary)}</td><td style="color:var(--muted)">${e.source==="outside"?"бот / старый сайт":e.source==="assistant"?"помощник":"дашборд"}</td></tr>`).join(""):`<tr><td colspan="3" style="color:var(--muted)">Изменений пока нет — журнал ведётся с момента обновления</td></tr>`}</tbody></table></div></div>`;}
-  if(tab==="overview")body=`${c.flag?`<div class="note warn">${esc(c.flag)}</div>`:""}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><a class="btn" href="/d?code=${encodeURIComponent(c.code)}" target="_blank" rel="noopener">Предпросмотр кабинета водителя ↗</a>${REGISTRATION_AVAILABLE&&!c.driver?`<a class="btn lime" href="/registrations?car=${encodeURIComponent(c.code)}">Пригласить водителя</a>`:""}${c.driver?`<button class="btn" data-dlink="${esc(c.code)}">Ссылка водителю в кабинет</button>`:""}<button class="btn" data-ctrcar="${esc(c.code)}">Новый договор</button><button class="btn" data-local-contract="${esc(c.code)}">Приглашение на регистрацию</button><a class="btn" href="/contract-local/owner" target="_blank" rel="noopener">Подтвердить договор кодом</a><a class="btn" href="/contract-local/photoact#car=${encodeURIComponent(c.code)}&kind=handover" target="_blank" rel="noopener">Фотоакт выдачи / возврата</a></div><div class="kv">
+  if(tab==="overview")body=`${c.flag?`<div class="note warn">${esc(c.flag)}</div>`:""}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><a class="btn" href="/d?code=${encodeURIComponent(c.code)}" target="_blank" rel="noopener">Предпросмотр кабинета водителя ↗</a>${REGISTRATION_AVAILABLE&&!c.driver?`<a class="btn lime" href="/registrations?car=${encodeURIComponent(c.code)}">Пригласить водителя</a>`:""}${c.driver?`<button class="btn" data-dlink="${esc(c.code)}">Ссылка водителю в кабинет</button>`:""}<button class="btn" data-ctrcar="${esc(c.code)}">Новый договор</button><button class="btn" data-local-contract="${esc(c.code)}">Приглашение на регистрацию</button><button class="btn" data-local-owner>Подтвердить договор кодом</button><a class="btn" href="/contract-local/photoact#car=${encodeURIComponent(c.code)}&kind=handover" target="_blank" rel="noopener">Фотоакт выдачи / возврата</a></div><div class="kv">
     <div><div class="l">Внутренний ID</div><div class="v num">${c.id}</div></div><div><div class="l">Госномер</div><div class="v num">${esc(c.plate)}</div></div>
-    <div><div class="l">Модель / год</div><div class="v">${esc(c.model)}${c.year?", "+c.year:""}</div></div><div><div class="l">VIN</div><div class="v" style="color:var(--faint)">не заполнен</div></div>
+    <div><div class="l">Модель / год</div><div class="v">${esc(c.model)}${c.year?", "+c.year:""}</div></div><div><div class="l">Реквизиты машины</div><button class="btn" data-ctab="documents" data-cid="${c.id}">VIN, СТС, документы</button></div>
     <div><div class="l">Собственник</div><div class="v">${esc(owners[c.owner][0])}</div></div><div><div class="l">Водитель</div><div class="v">${d?esc(d.name):"—"}</div></div>
     <div><div class="l">Условия</div><div class="v">${esc(c.terms)}</div></div><div><div class="l">Тариф</div><div class="v">${esc(c.rate)}</div></div>
     <div><div class="l">Депозит</div><div class="v num">${rub(c.deposit)}</div></div><div><div class="l">Баланс аренды</div><div class="v num">${c.balance==null?"не подключён":rub(c.balance,true)}</div></div></div>
@@ -1525,8 +1545,20 @@ function ctDraw(){const d=CT.d,locked=d.status==="signed",cit=d.citizenship||"RU
   if($("#ctSigned"))$("#ctSigned").addEventListener("click",ctSigned);
   if($("#ctLink"))$("#ctLink").addEventListener("click",ctLink);}
 function linkBox(url,note){return `<div class="glass" style="padding:10px 12px;border-radius:12px;display:flex;flex-direction:column;gap:8px"><div style="display:flex;gap:6px"><input class="inp" readonly value="${esc(url)}" style="flex:1;min-width:0" onclick="this.select()"><button class="btn lime" data-copy="${esc(url)}">Скопировать</button></div><div style="font-size:12.5px;color:var(--muted)">${note}</div></div>`;}
+function localOwnerSigning(){
+  if(!window.mountLocalOwnerSigning){toast("Подтверждение пока не загрузилось. Повторите.");return;}
+  openLayer(`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="ownerSigningTitle" style="width:min(620px,calc(100% - 32px))"><header><h1 id="ownerSigningTitle" style="font-size:22px">Подтверждение договора</h1></header><div class="mb">${linkBox(location.origin+"/contract-local","Общая ссылка для водителя: регистрация, выбор автомобиля и договор.")}<div id="ownerSigningPanel"></div><button class="btn" data-close>Закрыть</button></div></div>`);
+  signingCleanup=window.mountLocalOwnerSigning($("#ownerSigningPanel"));
+}
+addEventListener("pagehide",clearSigning);
 async function localContractLink(code){
   try{
+    const mode=await getJSON("/contract-local/signing-status");
+    if(mode.operational){
+      const url=location.origin+"/contract-local";
+      openLayer(`<div class="modal" role="dialog" aria-modal="true" aria-label="Общая ссылка регистрации"><header><h1>Ссылка для водителя</h1></header><div class="mb">${linkBox(url,"Водитель выбирает свободную машину, заполняет договор, вводит код и проходит фотоконтроль. Подтверждение договора доступно прямо в диспетчерской.")}<button class="btn lime" data-local-owner>Подтвердить договор</button><button class="btn" data-close>Закрыть</button></div></div>`);
+      return;
+    }
     const [pf,rent]=await Promise.all([getJSON("/api/v4/contracts/prefill?car="+encodeURIComponent(code)),getJSON("/api/v4/rent")]);
     const d=pf.data||{}, r=(rent.rentals||[]).find(x=>String(x.code)===String(code))||{};
     const {data:inv}=await opPost("/contract-local/owner/invite",{car_code:code});if(!inv.ok)throw Error(inv.message||"Не удалось создать приглашение");
@@ -1667,6 +1699,7 @@ document.addEventListener("click",e=>{const t=e.target;
   if(t.closest("[data-ctrnew]")){ctOpen(null);return;}
   const dl=t.closest("[data-dlink]");if(dl){closeLayer();dlinkOpen(dl.dataset.dlink);return;}
   const cp=t.closest("[data-copy]");if(cp){navigator.clipboard.writeText(cp.dataset.copy).then(()=>toast("Скопировано"),()=>toast("Выделите ссылку и скопируйте вручную"));return;}
+  if(t.closest("[data-local-owner]")){localOwnerSigning();return;}
   const localCt=t.closest("[data-local-contract]");if(localCt){localContractLink(localCt.dataset.localContract);return;}
   const ctc=t.closest("[data-ctrcar]");if(ctc){closeLayer();ctOpen(null,ctc.dataset.ctrcar);return;}
   const ctr=t.closest("[data-ctr]");if(ctr){ctOpen(ctr.dataset.ctr);return;}
