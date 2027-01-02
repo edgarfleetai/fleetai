@@ -121,7 +121,7 @@ async function load(){
 function render(){
   const m=ME,c=m.car,neg=m.balance<0;
   $("#hsub").textContent=[c.code,[c.brand,c.model].filter(Boolean).join(" "),c.plate].filter(Boolean).join(" · ");
-  const debt=Math.max(-m.balance,0)+m.debts.reduce((a,d)=>a+d.balance,0);
+  const debt=Math.max(-m.balance,0);
   let h="";
   if(m.preview)h+=m.demo?`<div class="note warn"><b>Предпросмотр свободной машины.</b> Водитель не назначен. Баланс и история демонстрационные (пустые); платежи, расходы и уведомления отключены.</div>`:`<div class="note warn">Вы смотрите кабинет водителя ${esc(m.driver)} как владелец. Все действия отключены.</div>`;
   const pay=params.get("payment");
@@ -131,7 +131,6 @@ function render(){
     <div class="sub">${neg?`Долг ${rub(-m.balance)} — пополните баланс`:m.days_left?`Хватит примерно на ${days(m.days_left)}`:m.daily_rent?(m.demo?"Аренда не начисляется":"Пополните баланс, чтобы аренда не ушла в долг"):""}</div></section>`;
   h+=`<section class="card"><div class="row"><span class="muted">Водитель</span><span class="v">${esc(m.driver)}</span></div>
     ${m.daily_rent?`<div class="row"><span class="muted">Аренда в день</span><span class="v">${rub(m.daily_rent)}</span></div>`:""}
-    ${m.debts.map(d=>`<div class="row"><span class="muted">${esc(d.reason)}</span><span class="v" style="color:var(--bad)">${rub(d.balance)}</span></div>`).join("")}
     ${m.contract?`<div class="row"><span class="muted">Договор</span><span class="v">${m.preview?`подписан ${d2(m.contract.signed_at)}`:`<a href="/api/d/contract.pdf" target="_blank" rel="noopener" style="color:inherit">подписан ${d2(m.contract.signed_at)} · PDF</a>`}</span></div>`:""}</section>`;
   if(m.alerts?.length)h+=`<section class="card"><h2>Напоминания</h2>${m.alerts.map(a=>`<div class="note warn"><b>${esc(a.title)}</b><br>${esc(a.detail)}</div>`).join("")}</section>`;
   h+=finesHtml(m);

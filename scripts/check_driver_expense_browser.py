@@ -17,20 +17,35 @@ with tempfile.TemporaryDirectory() as root:
         s.execute(text("INSERT INTO auth_owners (id,username,password_hash) VALUES (1,'owner',:hash)"),
                   {"hash":generate_password_hash("synthetic-browser-password",method="pbkdf2:sha256:1000")})
         s.execute(text("INSERT INTO cars (id,code,brand,model,plate,status,driver,owner_type,daily_rent,weekly_payment,driver_deposit) VALUES (1,'897','Kia','Rio','TEST','Работает','Synthetic driver','own',1857,13000,0)"))
+        s.execute(text("""INSERT INTO driver_wallet_transactions
+            (driver_name,car_code,amount,transaction_type,source,comment,date) VALUES
+            ('Previous driver','897',-5854,'daily_rent','system','previous rent','2026-12-01'),
+            ('Synthetic driver','897',5854,'driver_change_balance','dispatcher','DRIVER_ASSIGN:synthetic; Previous driver -> Synthetic driver','2026-12-02'),
+            ('Synthetic driver','897',0,'daily_rent','dispatcher','V7_START:2026-12-02','2026-12-02'),
+            ('Synthetic driver','897',-23469,'daily_rent','system','current rent','2026-12-03')"""))
+        s.execute(text("""INSERT INTO driver_debts (driver_name,car_code,original_amount,paid_amount,balance,status,reason,created_at)
+            VALUES ('Synthetic driver','897',5854,0,5854,'open','Остаток кошелька при смене водителя с машины 897','2026-12-01')"""))
     sock=socket.socket();sock.bind(("127.0.0.1",0));port=sock.getsockname()[1];sock.close()
     origin=f"https://127.0.0.1:{port}"
-    app=create_app({"TESTING":True,"SECRET_KEY":"x"*40,"DATABASE_URL":db_url,"PUBLIC_URL":origin,"WIALON_FETCH":lambda:([],None)})
+    app=create_app({"TESTING":True,"SECRET_KEY":"x"*40,"DATABASE_URL":db_url,"PUBLIC_URL":origin,"WIALON_FETCH":lambda:([],None),"TBANK_READY":True})
     server=make_server("127.0.0.1",port,app,threaded=True,ssl_context="adhoc");threading.Thread(target=server.serve_forever,daemon=True).start()
     try:
         with sync_playwright() as pw:
             browser=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH","/tmp/chromium"),args=["--no-sandbox"])
-            owner=browser.new_page(ignore_https_errors=True)
+            owner=browser.new_context(ignore_https_errors=True).new_page()
             driver=browser.new_page(ignore_https_errors=True,viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             owner.goto(origin+"/login");owner.locator('input[name="username"]').fill("owner");owner.locator('input[name="password"]').fill("synthetic-browser-password")
             owner.get_by_role("button",name="Войти").click();owner.wait_for_url(origin+"/")
             url=owner.evaluate('''async()=>{const {csrf}=await fetch('/api/v4/fleet').then(r=>r.json());
                 return (await fetch('/api/v4/cars/897/driver-link',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify({data:{}})}).then(r=>r.json())).url;}''')
             driver.goto(url);driver.locator("#go").click();driver.locator("#exAmt").wait_for()
+            assert driver.locator("#amt").input_value()=="23469"
+            assert driver.get_by_text("Остаток кошелька",exact=False).count()==0
+            assert driver.get_by_text("Previous driver",exact=False).count()==0
+            preview=owner.context.new_page();preview.goto(origin+"/d?code=897")
+            preview.get_by_text("Долг",exact=False).first.wait_for()
+            assert preview.get_by_text("Остаток кошелька",exact=False).count()==0
+            preview.close()
             path=tmp/"receipt.jpg";im=Image.new("RGB",(640,400),"white");ImageDraw.Draw(im).text((40,40),"SYNTHETIC RECEIPT 700",fill="black");im.save(path)
             driver.locator("#exAmt").fill("700");driver.locator("#exCom").fill("Synthetic receipt");driver.locator("#exPhoto").set_input_files(str(path));driver.locator("#exSend").click()
             driver.locator("#exMsg").get_by_text("Отправлено на проверку.").wait_for()

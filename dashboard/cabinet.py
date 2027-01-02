@@ -153,7 +153,7 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
 
     def snapshot(s, car):
         code = car.code.strip()
-        from fleetai.routes import calculate_driver_payment, driver_debt_summary, effective_daily_rent
+        from fleetai.routes import calculate_driver_payment, effective_daily_rent
         balance = int(s.query(func.coalesce(func.sum(DriverWalletTransaction.amount), 0))
                       .filter(func.trim(DriverWalletTransaction.car_code) == code).scalar() or 0)
         daily = int(effective_daily_rent(car) or 0)
@@ -161,10 +161,22 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
             due = int((calculate_driver_payment(s, car) or {}).get("amount_due", 0) or 0)
         except Exception:
             due = 0
-        debts = [d for d in driver_debt_summary(s, car.driver or "")
-                 if (d.get("car_code") or "").strip() == code and d.get("balance")]
-        txs = (s.query(DriverWalletTransaction).filter(func.trim(DriverWalletTransaction.car_code) == code)
-               .order_by(DriverWalletTransaction.date.desc(), DriverWalletTransaction.id.desc()).limit(60).all())
+        # The car wallet is already reset at assignment (by an adjustment).
+        # Never add legacy DriverDebt rows to it or expose old-driver history.
+        # Keep the accounting sum above unchanged; restrict the displayed
+        # movements only. The dispatcher assignment marker is authoritative.
+        txq = s.query(DriverWalletTransaction).filter(func.trim(DriverWalletTransaction.car_code) == code)
+        assignment = txq.filter(DriverWalletTransaction.source == "dispatcher",
+                                DriverWalletTransaction.comment.like("V7_START:%")).order_by(
+                                    DriverWalletTransaction.id.desc()).first()
+        if assignment:
+            txq = txq.filter(DriverWalletTransaction.id > assignment.id)
+        driver_key = (car.driver or "").strip().casefold()
+        txs = [t for t in txq.order_by(DriverWalletTransaction.date.desc(),
+                                     DriverWalletTransaction.id.desc()).limit(60).all()
+               if driver_key and (t.driver_name or "").strip().casefold() == driver_key
+               and t.transaction_type != "driver_change_balance"
+               and not (t.comment or "").startswith(("V7_START:", "DAILY_RENT_DOWNTIME:"))]
         contract = s.execute(text(
             "SELECT id, signed_at, rental_start_date FROM driver_contracts "
             "WHERE car_code = :c AND driver_name = :d AND status = 'signed' "
@@ -174,8 +186,7 @@ def register(app, engine, *, same_origin, public_url, writes_enabled, static_dir
             "car": {"code": code, "brand": car.brand or "", "model": car.model or "", "plate": car.plate or ""},
             "driver": car.driver or "", "balance": balance * 100, "daily_rent": daily * 100,
             "days_left": max(balance // daily, 0) if daily > 0 else None, "rent_due": due * 100,
-            "debts": [{"reason": d.get("reason") or d.get("comment") or "Долг", "balance": int(d["balance"]) * 100}
-                      for d in debts],
+            "debts": [],  # Compatibility field; historical debts stay in the owner ledger.
             "transactions": [{"date": t.date.isoformat(timespec="minutes") if t.date else "",
                               "amount": int(t.amount or 0) * 100, "type": t.transaction_type or "",
                               "comment": t.comment or ""} for t in txs],

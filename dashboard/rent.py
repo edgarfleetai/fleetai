@@ -54,7 +54,9 @@ def rent_overview(engine):
             debts = [{"driver_name": d.driver_name, "balance": d.balance, "reason": d.reason,
                       "created_at": _iso(d.created_at)} for d in s.query(DriverDebt).filter(
                           func.trim(DriverDebt.car_code) == code, DriverDebt.balance > 0).all()
-                     if driver_key and (d.driver_name or "").strip().casefold() == driver_key]
+                     if driver_key and (d.driver_name or "").strip().casefold() == driver_key
+                     and not (d.reason or "").strip().casefold().startswith((
+                         "остаток кошелька при смене водителя", "закрытие аренды при снятии водителя"))]
             last = s.query(DriverWalletTransaction).filter(
                 func.trim(DriverWalletTransaction.car_code) == code).order_by(
                 DriverWalletTransaction.date.desc(), DriverWalletTransaction.id.desc()).limit(8).all()
