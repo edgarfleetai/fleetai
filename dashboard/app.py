@@ -31,6 +31,7 @@ ACTION_NAMES = {"topup": "Пополнение кошелька водителя
 ACTION_LOG_FIELDS = ("car_code", "code", "amount", "payment_method", "reason", "driver", "start_date", "daily_rent",
                      "opening_balance", "plate", "investor_name", "investor_percent")
 SESSION_HOURS = 8
+REMEMBERED_SESSION_DAYS = 30
 MAX_FAILS, FAIL_WINDOW = 5, 15 * 60
 
 LOGIN_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
@@ -41,6 +42,7 @@ LOGIN_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 form{width:min(360px,100%);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px;display:flex;flex-direction:column;gap:12px}
 h1{margin:0 0 4px;font-size:22px}.logo{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--lime);color:#111;font-weight:800;margin-right:8px;font-size:13px}
 label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+label.remember{flex-direction:row;align-items:center;gap:8px}label.remember input{accent-color:var(--lime);width:18px;height:18px;margin:0}
 input{font:inherit;color:var(--fg);background:#0f1214;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 input:focus{outline:2px solid var(--lime);outline-offset:1px}
 button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:11px;background:var(--lime);color:#111;cursor:pointer}
@@ -50,6 +52,7 @@ button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:11px;bac
 __ERR__
 <label>Имя<input name="username" autocomplete="username" required autofocus></label>
 <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
+<label class="remember"><input type="checkbox" name="remember" value="1" checked> Запомнить вход на этом устройстве на 30 дней</label>
 <input type="hidden" name="csrf" value="__CSRF__"><button>Войти</button>
 <div class="note">Тот же логин и пароль, что в FleetAI. Сайт только показывает данные.</div>
 </form></body></html>"""
@@ -63,7 +66,8 @@ def create_app(config=None):
         PUBLIC_URL=(os.environ.get("DASHBOARD_PUBLIC_URL") or "").rstrip("/"),
         SESSION_COOKIE_NAME="__Host-fa4",
         SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-        PERMANENT_SESSION_LIFETIME=timedelta(hours=SESSION_HOURS),
+        PERMANENT_SESSION_LIFETIME=timedelta(days=REMEMBERED_SESSION_DAYS),
+        SESSION_REFRESH_EACH_REQUEST=False,
     )
     app.config.update(REGISTRATION_READY=os.getenv("DASHBOARD_REGISTRATION_READY")=="1",
                       REGISTRATION_DATA_REGION=os.getenv("DASHBOARD_REGISTRATION_DATA_REGION",""),
@@ -253,7 +257,10 @@ def create_app(config=None):
 
     def current_owner():
         user, fp, iat = session.get("u"), session.get("fp"), session.get("iat", 0)
-        if not user or not fp or time.time() - iat > SESSION_HOURS * 3600:
+        # Remembered sessions last 30 days from login, not forever; existing
+        # and unchecked sessions retain the previous eight-hour limit.
+        max_age = REMEMBERED_SESSION_DAYS * 86400 if session.get("remember") is True else SESSION_HOURS * 3600
+        if not user or not fp or not isinstance(iat, (int, float)) or not 0 <= time.time() - iat <= max_age:
             return None
         owner = data.find_owner(engine, user)
         # A password change in FleetAI ends dashboard sessions too.
@@ -308,9 +315,10 @@ def create_app(config=None):
             return login_page("Неверное имя или пароль.", 401)
         fails.pop(key, None)
         session.clear()
-        session.permanent = True
+        remember = request.form.get("remember") == "1"
+        session.permanent = remember
         session.update(u=owner["username"], fp=fingerprint(owner["password_hash"]), iat=int(now),
-                       csrf=secrets.token_urlsafe(32))
+                       remember=remember, csrf=secrets.token_urlsafe(32))
         return redirect("/", code=303)
 
     @app.post("/logout")

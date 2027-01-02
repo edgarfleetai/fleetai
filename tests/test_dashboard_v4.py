@@ -45,11 +45,11 @@ def dash(tmp_path):
     return app
 
 
-def login(client, password=PASSWORD):
+def login(client, password=PASSWORD, remember=False):
     form = client.get('/login', base_url=BASE).get_data(as_text=True)
     csrf = re.search(r'name="csrf" value="([^"]+)"', form).group(1)
     return client.post('/login', base_url=BASE, headers={'Origin': BASE},
-                       data={'username': 'Owner', 'password': password, 'csrf': csrf})
+                       data={'username': 'Owner', 'password': password, 'csrf': csrf, **({'remember': '1'} if remember else {})})
 
 
 def test_requires_login(dash):
@@ -130,6 +130,51 @@ def test_logout_needs_csrf(dash):
     assert c.post('/logout', base_url=BASE, headers={'Origin': BASE}).status_code == 403
     csrf = c.get('/api/v4/fleet', base_url=BASE).get_json()['csrf']
     assert c.post('/logout', base_url=BASE, headers={'Origin': BASE, 'X-CSRF': csrf}).status_code == 200
+    assert c.get('/api/v4/fleet', base_url=BASE).status_code == 401
+
+
+def test_remembered_owner_session_keeps_secure_cookie_and_expires(dash):
+    import time
+    c = dash.test_client()
+    page = c.get('/login', base_url=BASE).get_data(as_text=True)
+    assert 'name="remember" value="1" checked' in page
+    result = login(c, remember=True)
+    cookie = result.headers['Set-Cookie']
+    assert 'Expires=' in cookie and 'Secure' in cookie and 'HttpOnly' in cookie and 'SameSite=Lax' in cookie
+    with c.session_transaction(base_url=BASE) as sess:
+        assert sess.permanent and sess['remember'] is True
+        assert 'password' not in sess
+        sess['iat'] = int(time.time()) - 9 * 3600
+    assert c.get('/', base_url=BASE).status_code == 200
+    with c.session_transaction(base_url=BASE) as sess:
+        sess['iat'] = int(time.time()) - 31 * 86400
+    assert c.get('/api/v4/fleet', base_url=BASE).status_code == 401
+
+
+def test_unremembered_session_and_old_cookie_still_expire_after_eight_hours(dash):
+    import time
+    for legacy in (False, True):
+        c = dash.test_client()
+        result = login(c)
+        assert 'Expires=' not in result.headers['Set-Cookie']
+        with c.session_transaction(base_url=BASE) as sess:
+            if legacy:
+                sess.pop('remember', None)
+            sess['iat'] = int(time.time()) - 9 * 3600
+        assert c.get('/api/v4/fleet', base_url=BASE).status_code == 401
+
+
+def test_remembered_session_revoked_on_password_change_and_logout(dash):
+    c = dash.test_client()
+    login(c, remember=True)
+    csrf = c.get('/api/v4/fleet', base_url=BASE).json['csrf']
+    assert c.post('/logout', base_url=BASE, headers={'Origin': BASE, 'X-CSRF': csrf}).status_code == 200
+    assert c.get('/api/v4/fleet', base_url=BASE).status_code == 401
+    login(c, remember=True)
+    eng = create_engine(dash.engine_url)
+    with eng.begin() as conn:
+        conn.execute(text('UPDATE auth_owners SET password_hash=:h WHERE id=1'),
+                     {'h': generate_password_hash('new synthetic password', method='pbkdf2:sha256:1000')})
     assert c.get('/api/v4/fleet', base_url=BASE).status_code == 401
 
 
