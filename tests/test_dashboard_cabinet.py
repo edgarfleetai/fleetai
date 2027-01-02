@@ -57,6 +57,43 @@ def test_driver_enters_once_by_link_and_sees_only_his_car(fin_dash):
     assert d.get('/api/d/me?code=897', base_url=BASE).status_code == 401         # nor can he peek at another car
 
 
+def test_current_cabinet_ignores_archived_debts_and_hides_prior_assignment_history(fin_dash):
+    app, eng, owner = setup(fin_dash)
+    with eng.begin() as conn:
+        conn.execute(text("DELETE FROM driver_wallet_transactions WHERE car_code='621'"))
+        # Old negative car wallet is neutralized by the regular assignment entry.
+        # The current wallet must still sum *all* car rows, not just current names.
+        conn.execute(text("""INSERT INTO driver_wallet_transactions
+            (driver_name, car_code, amount, transaction_type, source, comment, date)
+            VALUES ('Бывший', '621', -5854, 'daily_rent', 'system', 'старая аренда', :d),
+                   ('Сергей', '621', 5854, 'driver_change_balance', 'dispatcher','DRIVER_ASSIGN:synthetic; Бывший -> Сергей', :d),
+                   ('Сергей', '621', 0, 'daily_rent', 'dispatcher', 'V7_START:2026-12-01', :d),
+                   ('Сергей', '621', -23469, 'daily_rent', 'system', 'текущая аренда', :d)"""),
+                   {"d": datetime.now()})
+        conn.execute(text("""INSERT INTO driver_debts
+            (driver_name, car_code, original_amount, paid_amount, balance, status, reason, created_at)
+            VALUES ('Сергей', '621', 5854, 0, 5854, 'open','Остаток кошелька при смене водителя с машины 621', :d),
+                   ('Бывший','621', 5854, 0, 5854, 'open','старый долг', :d),
+                   ('Сергей','621', 2000, 0, 2000, 'open','Закрытие аренды при снятии водителя', :d),
+                   ('Сергей','621', 3000, 0, 3000, 'open','текущий штраф', :d)"""),
+                   {"d": datetime.now()})
+    driver = app.test_client()
+    driver.post('/d/login', base_url=BASE, headers=ORIGIN, json={'ticket': link(owner)})
+    before = count(eng, 'driver_wallet_transactions')
+    for client, query in ((owner, '?code=621'), (driver, '')):
+        me=client.get('/api/d/me'+query, base_url=BASE).json
+        assert me['balance'] == -23469*100
+        assert me['debts'] == []
+        assert len(me['transactions']) == 1 and me['transactions'][0]['comment'] == 'текущая аренда'
+        assert 'Бывший' not in str(me)
+    r=next(r for r in owner.get('/api/v4/rent',base_url=BASE).json["rentals"] if r["code"]=="621")
+    assert r['wallet']==-23469*100 and r['debt_total']==3000*100
+    assert [d['reason'] for d in r['debts']]==['текущий штраф']
+    assert count(eng, 'driver_wallet_transactions')==before
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*), SUM(balance) FROM driver_debts")).one()==(4,16708)
+
+
 def test_access_ends_when_the_driver_changes_or_is_revoked(fin_dash):
     app, eng, owner = setup(fin_dash)
     d = app.test_client()
